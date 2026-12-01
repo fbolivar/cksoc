@@ -156,7 +156,7 @@ export async function collectShiftData(turno: Turno = turnoActual()): Promise<Sh
     const names = est.map((a) => a.name);
     if (!names.length) return [];
     const fmt = (v: string | null | undefined): string | null =>
-      v ? new Date(v).toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: false }) : null;
+      v ? new Date(v).toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: true }) : null;
     try {
       const { data } = await getIndexerClient().post<{ aggregations?: { ag: { buckets: Array<{
         key: string; firstAny: { value_as_string?: string }; lastAny: { value_as_string?: string };
@@ -243,7 +243,7 @@ export async function collectShiftData(turno: Turno = turnoActual()): Promise<Sh
     weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', timeZone: env.DIGEST_TZ,
   }).format(now);
   const hora = new Intl.DateTimeFormat('es-CO', {
-    hour: '2-digit', minute: '2-digit', hour12: false, timeZone: env.DIGEST_TZ,
+    hour: '2-digit', minute: '2-digit', hour12: true, timeZone: env.DIGEST_TZ,
   }).format(now);
 
   return {
