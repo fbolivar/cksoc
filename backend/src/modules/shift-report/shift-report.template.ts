@@ -16,7 +16,7 @@ function pct(part: number, total: number): number {
 }
 
 export function renderShiftReport(d: ShiftReportData): string {
-  const ORG = (process.env.REPORT_ORG_NAME || 'Click Solutions').replace(/&/g,'&amp;');
+  const PROVIDER = (process.env.REPORT_PROVIDER_NAME || 'Click Solutions').replace(/&/g,'&amp;');
   const CLIENT = (process.env.REPORT_CLIENT_NAME || 'BBG LATAM').replace(/&/g,'&amp;');
   const total = d.estaciones || 1;
   const onPct = Math.max(d.wkEnLinea ? 8 : 0, pct(d.wkEnLinea, total));
@@ -311,7 +311,7 @@ export function renderShiftReport(d: ShiftReportData): string {
   </section>
 
   <footer>
-    <div class="sig">Emitido por <b>${ORG}</b> · Centro de Operaciones de Seguridad — para ${CLIENT}</div>
+    <div class="sig">Emitido por <b>${PROVIDER}</b> · Centro de Operaciones de Seguridad — para ${CLIENT}</div>
     <div class="next">${proximo}</div>
   </footer>
 </div>
