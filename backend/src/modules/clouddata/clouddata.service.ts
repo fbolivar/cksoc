@@ -29,7 +29,10 @@ const IGNORE = new Set((process.env.CLOUDDATA_IGNORE_USERS || '').split(',').map
 const OPS = {
   del: ['FileDeleted', 'FileRecycled', 'FileVersionsAllDeleted', 'FileDeletedFirstStageRecycleBin', 'FileDeletedSecondStageRecycleBin'],
   mod: ['FileModified', 'FileModifiedExtended', 'FileRenamed'],
-  dl: ['FileDownloaded', 'FileSyncDownloadedFull'],
+  // FileSyncDownloadedFull NO cuenta: es el cliente de sincronizacion de OneDrive
+  // espejando archivos del propio usuario (FP masivo, p.ej. nalbornoz/vrugeles/jpena).
+  // La exfil real es la descarga manual (FileDownloaded).
+  dl: ['FileDownloaded'],
   share: ['SharingSet', 'SharingLinkCreated', 'SharingInvitationCreated', 'AddedToSecureLink', 'CompanyLinkCreated'],
   anon: ['AnonymousLinkCreated', 'AnonymousLinkUpdated'],
 };
