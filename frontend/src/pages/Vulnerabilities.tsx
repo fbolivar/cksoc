@@ -149,6 +149,39 @@ export default function Vulnerabilities() {
             <KpiCard label="Activos afectados" value={r.agentes} icon={Server} />
           </div>
 
+          {/* Desglose honesto: exposición del cliente vs deuda de infra SOC */}
+          {data.desglose && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="hw-mono flex items-center gap-2 text-[13px] uppercase tracking-wide text-muted-foreground">
+                  <Target className="h-4 w-4 text-primary" /> Lectura honesta del score
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border border-orange-500/30 bg-orange-500/5 p-3">
+                    <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Exposición del cliente</p>
+                    <p className="mt-1 text-2xl font-bold tabular-nums">{data.desglose.cliente.total.toLocaleString('es-CO')}</p>
+                    <p className="text-[11px] text-muted-foreground">{data.desglose.cliente.critical.toLocaleString('es-CO')} críticas · {data.desglose.cliente.high.toLocaleString('es-CO')} altas · {data.desglose.cliente.equipos} equipos</p>
+                    <p className="mt-1 text-[11px] text-orange-700">Lo accionable y lo que le importa al cliente.</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-500/20 bg-slate-500/5 p-3">
+                    <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Deuda de infra SOC</p>
+                    <p className="mt-1 text-2xl font-bold tabular-nums">{data.desglose.infraSoc.total.toLocaleString('es-CO')}</p>
+                    <p className="text-[11px] text-muted-foreground">{data.desglose.infraSoc.critical.toLocaleString('es-CO')} críticas · {data.desglose.infraSoc.high.toLocaleString('es-CO')} altas</p>
+                    <p className="mt-1 text-[11px] text-muted-foreground">Servidores del SOC · no es exposición del cliente.</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-500/20 bg-slate-500/5 p-3">
+                    <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Ruido kernel (backport)</p>
+                    <p className="mt-1 text-2xl font-bold tabular-nums">{data.desglose.kernelInfraRuido.toLocaleString('es-CO')}</p>
+                    <p className="text-[11px] text-muted-foreground">CVEs del kernel Linux del SOC</p>
+                    <p className="mt-1 text-[11px] text-muted-foreground">Ubuntu ya las mitiga; sin paquete más nuevo que instalar.</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {/* Priorización por riesgo real (KEV + EPSS + CVSS) */}
           {data.priorizadas.length > 0 && (
             <Card className={data.priorizadas.some((p) => p.inKev) ? 'border-rose-500/30' : ''}>

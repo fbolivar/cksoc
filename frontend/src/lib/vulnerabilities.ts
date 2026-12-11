@@ -36,8 +36,16 @@ export interface PrioritizedCve {
   description: string;
 }
 
+export interface VulnDesglose {
+  cliente: { total: number; critical: number; high: number; equipos: number };
+  infraSoc: { total: number; critical: number; high: number };
+  kernelInfraRuido: number;
+  accionableTotal: number;
+}
+
 export interface VulnData {
   resumen: { total: number; critical: number; high: number; medium: number; low: number; agentes: number; cves: number; kev: number; kevRansomware: number; exploitable: number };
+  desglose?: VulnDesglose;
   porSeveridad: { severity: Severity; count: number }[];
   topCve: { cve: string; count: number; severity: Severity; score: number | null; description: string; inKev: boolean; kevRansomware: boolean; epss: number | null; priority: number }[];
   porAgente: { agent: string; total: number; critical: number; high: number }[];

@@ -46,8 +46,16 @@ export interface PrioritizedCve {
   description: string;
 }
 
+export interface VulnDesglose {
+  cliente: { total: number; critical: number; high: number; equipos: number };
+  infraSoc: { total: number; critical: number; high: number };
+  kernelInfraRuido: number;
+  accionableTotal: number;
+}
+
 export interface VulnData {
   resumen: { total: number; critical: number; high: number; medium: number; low: number; agentes: number; cves: number; kev: number; kevRansomware: number; exploitable: number };
+  desglose: VulnDesglose;
   porSeveridad: { severity: Severity; count: number }[];
   topCve: { cve: string; count: number; severity: Severity; score: number | null; description: string; inKev: boolean; kevRansomware: boolean; epss: number | null; priority: number }[];
   porAgente: { agent: string; total: number; critical: number; high: number }[];
@@ -129,6 +137,15 @@ export async function getVulnerabilities(): Promise<VulnData> {
         },
       },
       paquetes: { terms: { field: 'package.name', size: 10 } },
+      // Desglose honesto: separa exposicion del cliente de la deuda de infra SOC.
+      kernelPkg: { filter: { wildcard: { 'package.name': 'linux-image-*' } } },
+      agentesAll: {
+        terms: { field: 'agent.name', size: 200 },
+        aggs: {
+          critical: { filter: { term: { 'vulnerability.severity': 'Critical' } } },
+          high: { filter: { term: { 'vulnerability.severity': 'High' } } },
+        },
+      },
     },
   };
 
@@ -142,6 +159,8 @@ export async function getVulnerabilities(): Promise<VulnData> {
       allcve: { buckets: (Bucket & { sev: { buckets: Bucket[] }; sco: { value: number | null }; ag: { value: number } })[] };
       porAgente: { buckets: (Bucket & { critical: { doc_count: number }; high: { doc_count: number } })[] };
       paquetes: { buckets: Bucket[] };
+      kernelPkg: { doc_count: number };
+      agentesAll: { buckets: (Bucket & { critical: { doc_count: number }; high: { doc_count: number } })[] };
     };
   };
   try {
@@ -159,6 +178,30 @@ export async function getVulnerabilities(): Promise<VulnData> {
   const a = data.aggregations;
   const sevCount = (s: string) => a.sev.buckets.find((b) => b.key === s)?.doc_count ?? 0;
 
+  // Desglose honesto: exposicion real del cliente vs deuda de parches de la infra
+  // del SOC (que el SOC administra y no es exposicion del cliente). El kernel de
+  // los servidores Linux del SOC es sobre-reporte de backport: Ubuntu ya lo mitiga
+  // y no hay paquete mas nuevo que instalar.
+  const agBuckets = a.agentesAll.buckets;
+  const cliAg = agBuckets.filter((b) => !isSocInfra(b.key));
+  const infAg = agBuckets.filter((b) => isSocInfra(b.key));
+  const sumBy = (arr: typeof agBuckets, f: (b: (typeof agBuckets)[number]) => number) => arr.reduce((n, b) => n + f(b), 0);
+  const desglose: VulnDesglose = {
+    cliente: {
+      total: sumBy(cliAg, (b) => b.doc_count),
+      critical: sumBy(cliAg, (b) => b.critical.doc_count),
+      high: sumBy(cliAg, (b) => b.high.doc_count),
+      equipos: cliAg.filter((b) => b.doc_count > 0).length,
+    },
+    infraSoc: {
+      total: sumBy(infAg, (b) => b.doc_count),
+      critical: sumBy(infAg, (b) => b.critical.doc_count),
+      high: sumBy(infAg, (b) => b.high.doc_count),
+    },
+    kernelInfraRuido: a.kernelPkg.doc_count,
+    accionableTotal: sumBy(cliAg, (b) => b.doc_count),
+  };
+
   const result: VulnData = {
     resumen: {
       total: data.hits.total.value,
@@ -172,6 +215,7 @@ export async function getVulnerabilities(): Promise<VulnData> {
       kevRansomware: 0,
       exploitable: 0,
     },
+    desglose,
     porSeveridad: a.sev.buckets.map((b) => ({ severity: b.key as Severity, count: b.doc_count })),
     topCve: a.cve.buckets.map((b) => {
       const src = (b.info.hits.hits[0]?._source ?? {}) as Record<string, unknown>;
@@ -325,6 +369,7 @@ function flatten(src: Record<string, unknown>): VulnItem {
 function emptyData(): VulnData {
   return {
     resumen: { total: 0, critical: 0, high: 0, medium: 0, low: 0, agentes: 0, cves: 0, kev: 0, kevRansomware: 0, exploitable: 0 },
+    desglose: { cliente: { total: 0, critical: 0, high: 0, equipos: 0 }, infraSoc: { total: 0, critical: 0, high: 0 }, kernelInfraRuido: 0, accionableTotal: 0 },
     porSeveridad: [],
     topCve: [],
     porAgente: [],
