@@ -20,6 +20,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ReportMetrics } from './exec.data';
 import { seccionVigilancia } from '../vigilancia.template';
+import { seccionAlcanceServicio } from '../service-scope.template';
 import { analizar, ETIQUETA_CRITICIDAD, duracionTexto, type Analisis, type AccionPlan, type FaseRuta, type Criticidad } from './exec.analysis';
 import { fechaLarga, etiquetaBucket } from './periodo';
 
@@ -655,6 +656,8 @@ export function buildExecutiveHtml(
 
     ${h2(5, 'Análisis')}
     ${seccionAnalisis(m, a, overrides)}
+
+    ${seccionAlcanceServicio(m.vigilancia, 'exec')}
 
     ${seccionVigilancia(m.vigilancia, 'exec')}
 

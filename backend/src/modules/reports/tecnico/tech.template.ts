@@ -23,6 +23,7 @@ import type { TechMetrics } from './tech.data';
 import { clientVulnResumen } from '../../vulnerabilities/vuln.service';
 import { isSocInfra } from '../../wazuh/agents.service';
 import { seccionVigilancia } from '../vigilancia.template';
+import { seccionAlcanceServicio } from '../service-scope.template';
 import {
   analizarTecnico, DOMINIOS, ETIQUETA_SEV,
   type AnalisisTecnico, type HallazgoTecnico, type SevTecnica,
@@ -880,6 +881,8 @@ export function buildTechnicalHtml(m: TechMetrics): string {
 
     ${h2(8, 'Hoja de ruta por sprints')}
     ${seccionHojaRuta(a)}
+
+    ${seccionAlcanceServicio(m.vigilancia, 'tech')}
 
     ${seccionVigilancia(m.vigilancia, 'tech')}
 
