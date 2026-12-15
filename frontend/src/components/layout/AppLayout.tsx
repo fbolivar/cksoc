@@ -5,6 +5,7 @@ import { Sidebar, SidebarNav } from './Sidebar';
 import { Topbar } from './Topbar';
 import { CommandPalette } from './CommandPalette';
 import { CopilotDock } from './CopilotDock';
+import { ModuleBanner } from './ModuleBanner';
 import { fetchLicenseStatus, type LicenseStatus } from '@/lib/license';
 import { LockScreen } from '@/components/LockScreen';
 
@@ -88,6 +89,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 </div>
               }
             >
+              <ModuleBanner />
               {children}
             </Suspense>
           </main>
