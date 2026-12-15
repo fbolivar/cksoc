@@ -15,6 +15,7 @@ BASE = _raw if _raw.endswith("/api/sonicos") else _raw + "/api/sonicos"
 USER = os.environ.get("SONICWALL_USER", "admin")
 PASS = os.environ.get("SONICWALL_PASS", "")
 GROUP = "HexWatch-Blocked-IPs"
+NETS_GROUP = "HexWatch-Blocked-Nets"  # grupo de redes /CIDR bloqueadas (solo lectura aqui)
 SEED = "HexWatch-Block-Seed"
 CTX = ssl.create_default_context(); CTX.check_hostname=False; CTX.verify_mode=ssl.CERT_NONE
 _bearer = None
@@ -65,8 +66,8 @@ def commit_confirm(retries=3, delay=2.0):
         tries += 1
     return False, r
 
-def get_group_members():
-    st, d = call("GET", "/address-groups/ipv4/name/" + GROUP, timeout=30)
+def get_group_members(group=GROUP):
+    st, d = call("GET", "/address-groups/ipv4/name/" + group, timeout=30)
     try:
         return [m["name"] for m in d["address_groups"][0]["ipv4"].get("address_object", {}).get("ipv4", [])]
     except Exception:
@@ -152,6 +153,21 @@ def prune(days):
     ok, r = commit_confirm()
     print(json.dumps({"prune":ok,"removed":len(stale),"ips":[s.replace("HXW-Block-","") for s in stale][:25]}))
 
+def netlist():
+    """Redes /CIDR bloqueadas (miembros del grupo de redes). Solo lectura.
+    El CIDR se deriva del nombre: HXW-Block-net-205.210.31.0-24 -> 205.210.31.0/24."""
+    names = []
+    for _ in range(2):
+        login(); names = get_group_members(NETS_GROUP)
+        if names: break
+        time.sleep(1)
+    out = []
+    for n in names:
+        m = re.match(r"^HXW-Block-net-(\d+\.\d+\.\d+\.\d+)-(\d+)$", str(n))
+        if m: out.append(m.group(1) + "/" + m.group(2))
+    print(json.dumps({"nets": out}))
+
+
 def lst():
     m = []
     for _ in range(2):
@@ -168,4 +184,5 @@ if __name__ == "__main__":
     elif a == "unblock" and len(sys.argv) >= 3: unblock(sys.argv[2])
     elif a == "prune" and len(sys.argv) >= 3: prune(sys.argv[2])
     elif a == "list": lst()
+    elif a == "netlist": netlist()
     else: print(__doc__); sys.exit(1)

@@ -11,6 +11,7 @@ import { isPublicIP } from '../geo/geoip.service';
 import { env } from '../../config/env';
 import { HttpError } from '../auth/auth.service';
 import { block } from '../response/response.service';
+import { listBlocked as swListBlocked, listBlockedNets } from '../response/sonicwall.service';
 import { isWhitelisted } from '../response/whitelist';
 import { createIncident } from '../incidents/incidents.service';
 import { runHelper } from '../velociraptor/velociraptor.helper';
@@ -202,6 +203,28 @@ const SOAR_NOISE_GROUPS = ['sca', 'vulnerability-detector'];
 // Infraestructura de seguridad/SOC que jamás debe aislarse (cortarla es catastrófico).
 const CRITICAL_HOSTS_RE = /(soc-app|soc-wazuh|soc-velo|velociraptor|wazuh|pmx-soc|-soc-)/i;
 
+function ipToInt(ip: string): number | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m) return null;
+  const o = m.slice(1).map(Number);
+  if (o.some((n) => n > 255)) return null;
+  return ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0;
+}
+
+function ipInAnyCidr(ip: string, cidrs: string[]): boolean {
+  const ipi = ipToInt(ip);
+  if (ipi === null) return false;
+  for (const c of cidrs) {
+    const [net, bitsS] = c.split('/');
+    const neti = ipToInt(net);
+    const bits = Number(bitsS);
+    if (neti === null || !(bits >= 0 && bits <= 32)) continue;
+    const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+    if ((ipi & mask) === (neti & mask)) return true;
+  }
+  return false;
+}
+
 async function matchEntities(rule: AutomationRule): Promise<Agg[]> {
   const client = getIndexerClient();
   const field = entityField(rule.action);
@@ -244,6 +267,19 @@ async function matchEntities(rule: AutomationRule): Promise<Agg[]> {
   if (rule.action === 'block_ip') buckets = buckets.filter((b) => isPublicIP(b.key) && !isWhitelisted(b.key));
   // isolate_host: nunca aislar la infraestructura de seguridad/SOC (sería catastrófico).
   if (rule.action === 'isolate_host') buckets = buckets.filter((b) => !CRITICAL_HOSTS_RE.test(b.key));
+  // Supresion: si la IP de origen YA esta bloqueada en el firewall (host exacto o
+  // dentro de un /CIDR bloqueado) no se vuelve a alertar/actuar: corta el ruido de
+  // reintentos contra una puerta ya cerrada. Fail-open: si la lista no se puede leer,
+  // NO se suprime (nunca ocultamos una alerta por un fallo de consulta).
+  if (field === 'data.srcip' && buckets.length) {
+    try {
+      const [hosts, nets] = await Promise.all([swListBlocked(), listBlockedNets()]);
+      const hostSet = new Set(hosts.map((h) => h.ip));
+      buckets = buckets.filter((b) => !hostSet.has(b.key) && !ipInAnyCidr(b.key, nets));
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : err }, 'SOAR: no se pudo leer la lista de bloqueo; sin supresion esta corrida');
+    }
+  }
   return buckets;
 }
 

@@ -39,3 +39,10 @@ export async function listBlocked(): Promise<BannedEntry[]> {
     return { ip, name: ip, expiresAt: null, permanent: true };
   });
 }
+
+/** Redes /CIDR bloqueadas (grupo HexWatch-Blocked-Nets). Solo lectura. */
+export async function listBlockedNets(): Promise<string[]> {
+  const { stdout } = await run('python3', [HELPER, 'netlist'], { timeout: 30000 });
+  const data = JSON.parse(stdout || '{"nets":[]}');
+  return (data.nets as string[]) || [];
+}
