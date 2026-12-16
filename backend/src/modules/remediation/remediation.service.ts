@@ -27,6 +27,7 @@ const PILOT_HOSTS = (process.env.REMEDIATION_PILOT_HOSTS || '')
 // Para volver a restringir, poner REMEDIATION_PILOT_HOSTS=host1,host2 en el .env.
 const ALLOW_ALL = PILOT_HOSTS.length === 0 || PILOT_HOSTS.includes('*');
 const JOB_MAX_MIN = Number(process.env.REMEDIATION_JOB_MAX_MIN || 25); // corte de seguridad
+const LIVE_MIN = Number(process.env.REMEDIATION_LIVE_MIN || 5); // ventana de "agente en linea" para poder lanzar
 const HOST_RE = /^[A-Za-z0-9._-]{1,120}$/;
 const PKG_RE = /^[A-Za-z0-9._+-]{1,160}$/;
 
@@ -37,7 +38,7 @@ export function allowAllHosts(): boolean { return ALLOW_ALL; }
 export function pilotHosts(): string[] { return [...PILOT_HOSTS]; }
 
 export interface RemediationHost {
-  host: string; os: string | null; platform: Platform; online: boolean; lastSeenH: number | null; isPilot: boolean;
+  host: string; os: string | null; platform: Platform; online: boolean; lastSeenH: number | null; lastSeenMin: number | null; isPilot: boolean;
 }
 
 function platformOf(system: string): Platform | null {
@@ -63,11 +64,13 @@ export async function listRemediationHosts(): Promise<RemediationHost[]> {
   const out = [...byHost.values()].map((c) => {
     const ms = c.last_seen_at ? c.last_seen_at / 1000 : 0;
     const lastSeenH = ms ? (now - ms) / 3_600_000 : null;
+    const lastSeenMin = ms ? (now - ms) / 60_000 : null;
     return {
       host: String(c.host), os: c.release || c.system || null,
       platform: platformOf(String(c.system || '')) as Platform,
       online: lastSeenH !== null && lastSeenH <= 24,
       lastSeenH: lastSeenH === null ? null : Math.round(lastSeenH * 10) / 10,
+      lastSeenMin: lastSeenMin === null ? null : Math.round(lastSeenMin),
       isPilot: isPilotHost(String(c.host)),
     };
   });
@@ -75,9 +78,22 @@ export async function listRemediationHosts(): Promise<RemediationHost[]> {
   return out;
 }
 
-async function resolvePlatform(host: string): Promise<Platform | null> {
+async function resolveHost(host: string): Promise<RemediationHost | null> {
   const hosts = await listRemediationHosts();
-  return hosts.find((h) => h.host.toLowerCase() === host.toLowerCase())?.platform ?? null;
+  return hosts.find((h) => h.host.toLowerCase() === host.toLowerCase()) ?? null;
+}
+
+function describeAgo(min: number | null): string {
+  if (min === null) return 'sin contacto registrado';
+  if (min < 60) return `hace ${Math.max(0, Math.round(min))} min`;
+  return `hace ${(min / 60).toFixed(1)} h`;
+}
+
+/** Corta si el agente no ha reportado dentro de la ventana en vivo (evita lanzar a un equipo apagado). */
+function assertOnline(host: string, h: RemediationHost): void {
+  if (h.lastSeenMin === null || h.lastSeenMin > LIVE_MIN) {
+    throw new Error(`El equipo "${host}" no está en línea en este momento (último contacto ${describeAgo(h.lastSeenMin)}). Enciéndelo o despiértalo y reintenta.`);
+  }
 }
 
 export interface RemediationJob {
@@ -101,8 +117,10 @@ async function insertJob(j: Partial<RemediationJob>): Promise<RemediationJob> {
 /** Lanza un escaneo (dry-run, sólo lectura). Windows: winget upgrade; Linux: apt (solo lista). */
 export async function startScan(host: string, actorEmail: string): Promise<RemediationJob> {
   if (!HOST_RE.test(host)) throw new Error('host inválido');
-  const platform = await resolvePlatform(host);
-  if (!platform) throw new Error('host no soportado (solo Windows/Linux) o sin agente Velociraptor.');
+  const h = await resolveHost(host);
+  if (!h) throw new Error('host no soportado (solo Windows/Linux) o sin agente Velociraptor.');
+  assertOnline(host, h);
+  const platform = h.platform;
   const r = await runHelper([platform === 'linux' ? 'apt_scan' : 'winget_list', host]);
   if (r?.error) throw new Error(r.error);
   if (!r?.flow_id) throw new Error('No se pudo lanzar el escaneo en el endpoint (¿agente en línea?).');
@@ -117,8 +135,10 @@ export async function startScan(host: string, actorEmail: string): Promise<Remed
 export async function startApply(host: string, packageId: string, actorEmail: string): Promise<RemediationJob> {
   if (!HOST_RE.test(host)) throw new Error('host inválido');
   if (!isPilotHost(host)) throw new Error(`"${host}" no es un equipo piloto. La aplicación está restringida a: ${PILOT_HOSTS.join(', ') || '(ninguno)'}.`);
-  const platform = await resolvePlatform(host);
-  if (!platform) throw new Error('host no soportado (solo Windows/Linux) o sin agente Velociraptor.');
+  const h = await resolveHost(host);
+  if (!h) throw new Error('host no soportado (solo Windows/Linux) o sin agente Velociraptor.');
+  assertOnline(host, h);
+  const platform = h.platform;
   let r: any;
   if (platform === 'linux') {
     r = await runHelper(['apt_apply', host]); // solo-seguridad
@@ -135,8 +155,11 @@ export async function startApply(host: string, packageId: string, actorEmail: st
 export async function startAutoEnable(host: string, actorEmail: string): Promise<RemediationJob> {
   if (!HOST_RE.test(host)) throw new Error('host inválido');
   if (!isPilotHost(host)) throw new Error(`"${host}" no es un equipo piloto. La automatización está restringida a: ${PILOT_HOSTS.join(', ') || '(ninguno)'}.`);
-  const platform = await resolvePlatform(host);
-  if (platform !== 'linux') throw new Error('La automatización nativa (unattended-upgrades) solo aplica a Linux.');
+  const h = await resolveHost(host);
+  if (!h) throw new Error('host no soportado o sin agente Velociraptor.');
+  assertOnline(host, h);
+  if (h.platform !== 'linux') throw new Error('La automatización nativa (unattended-upgrades) solo aplica a Linux.');
+  const platform = h.platform;
   const r = await runHelper(['apt_autoenable', host]);
   if (r?.error) throw new Error(r.error);
   if (!r?.flow_id) throw new Error('No se pudo lanzar la automatización en el endpoint (¿agente en línea?).');
