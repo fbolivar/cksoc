@@ -24,6 +24,11 @@ function errMsg(e: unknown, fallback: string): string {
   return ax?.response?.data?.error || (e as Error)?.message || fallback;
 }
 
+const LIVE_MIN = 5; // minutos: "en linea ahora", alineado con REMEDIATION_LIVE_MIN del backend
+const isLive = (h: { lastSeenMin: number | null }): boolean => h.lastSeenMin !== null && h.lastSeenMin <= LIVE_MIN;
+const agoLabel = (min: number | null): string =>
+  min === null ? 'sin contacto' : min < 60 ? `hace ${Math.round(min)} min` : `hace ${(min / 60).toFixed(1)} h`;
+
 type ApplyState = Record<string, { status: 'running' | 'done' | 'error'; msg?: string }>;
 type LinuxResult = { status: 'running' | 'done' | 'error'; msg: string; reboot?: boolean };
 
@@ -65,7 +70,7 @@ export default function Remediacion() {
     try {
       const d = await remediationApi.hosts();
       setHosts(d.hosts); setPilotHosts(d.pilotHosts); setAllowAll(d.allowAll);
-      setSelected((prev) => prev || d.hosts.find((h) => h.online && h.isPilot)?.host || d.hosts.find((h) => h.online)?.host || '');
+      setSelected((prev) => prev || d.hosts.find((h) => isLive(h) && h.isPilot)?.host || d.hosts.find((h) => isLive(h))?.host || d.hosts.find((h) => h.online)?.host || '');
     } catch (e) { setHostErr(errMsg(e, 'No se pudieron cargar los equipos.')); }
     finally { setLoadingHosts(false); }
   }, []);
@@ -216,12 +221,12 @@ export default function Remediacion() {
                 {!hosts?.some((h) => h.online) && <option value="">Sin equipos activos</option>}
                 {hosts?.filter((h) => h.online).map((h) => (
                   <option key={h.host} value={h.host}>
-                    {h.host} · {h.platform === 'linux' ? 'Linux' : 'Windows'} — en línea
+                    {h.host} · {h.platform === 'linux' ? 'Linux' : 'Windows'} — {isLive(h) ? 'en línea' : 'fuera de línea · ' + agoLabel(h.lastSeenMin)}
                   </option>
                 ))}
               </select>
             </div>
-            <Button onClick={doScan} disabled={!selected || scanning || !selectedHost?.online}>
+            <Button onClick={doScan} disabled={!selected || scanning || !selectedHost || !isLive(selectedHost)}>
               {scanning ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <DownloadCloud className="mr-2 h-4 w-4" />}
               Escanear (dry-run)
             </Button>
@@ -234,7 +239,7 @@ export default function Remediacion() {
           {selectedHost && (
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
               {selectedHost.platform === 'linux' ? <Terminal className="h-3.5 w-3.5" /> : <MonitorSmartphone className="h-3.5 w-3.5" />}
-              {selectedHost.os || selectedHost.platform} · {selectedHost.online ? 'agente en línea' : 'agente desconectado'}
+              {selectedHost.os || selectedHost.platform} · {isLive(selectedHost) ? 'agente en línea' : 'agente desconectado · ' + agoLabel(selectedHost.lastSeenMin)}
               {selectedHost.isPilot ? ' · aplicación habilitada' : ' · sólo lectura'}
             </p>
           )}

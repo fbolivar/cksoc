@@ -9,6 +9,7 @@ export interface RemediationHost {
   platform: Platform;
   online: boolean;
   lastSeenH: number | null;
+  lastSeenMin: number | null;
   isPilot: boolean;
 }
 
