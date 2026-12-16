@@ -62,6 +62,8 @@ export function parseWingetList(stdout: string): WingetListResult {
     return { ok: false, packages: [], clean: '', note: 'no-appinstaller', error: 'winget (App Installer) no está instalado en el equipo.' };
   if (s.includes('RESULT=NO_WINGET_EXE'))
     return { ok: false, packages: [], clean: '', note: 'no-winget', error: 'No se encontró winget.exe en el equipo.' };
+  if (s.includes('RESULT=TIMEOUT'))
+    return { ok: false, packages: [], clean: '', note: 'error', error: 'winget excedió el tiempo límite en el equipo (fuente lenta o sin red). Reintenta el escaneo.' };
 
   const lines = s.split(/\r?\n/);
   const dashIdx = lines.findIndex((l) => DASHES.test(l) && (l.match(/-/g) || []).length >= 8);
