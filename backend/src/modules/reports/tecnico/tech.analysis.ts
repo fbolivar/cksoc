@@ -22,7 +22,7 @@ export type Sprint = 's1' | 's2' | 's3' | 'continuo';
 
 export type Dominio =
   | 'deteccion' | 'accesos' | 'exposicion' | 'vulnerabilidades'
-  | 'hardening' | 'integridad' | 'telemetria' | 'operacion' | 'inteligencia';
+  | 'hardening' | 'integridad' | 'telemetria' | 'operacion' | 'inteligencia' | 'ia';
 
 export const DOMINIOS: Record<Dominio, string> = {
   deteccion: 'Ingeniería de detección',
@@ -34,6 +34,7 @@ export const DOMINIOS: Record<Dominio, string> = {
   telemetria: 'Telemetría y cobertura',
   operacion: 'Operación del SOC',
   inteligencia: 'Inteligencia de amenazas',
+  ia: 'Seguridad de IA',
 };
 
 export const SPRINTS: { key: Sprint; titulo: string; ventana: string; objetivo: string }[] = [
@@ -845,6 +846,123 @@ export function detectarHallazgos(m: TechMetrics): HallazgoTecnico[] {
       esfuerzo: '2 h',
       plazoDias: 30,
       aceptacion: 'Todas las fuentes actualizadas en las últimas 24 h.',
+      sprint: 'continuo',
+    });
+  }
+
+  // ---------------- Defensa avanzada: Inteligencia de ransomware ----------------
+
+  const rw = m.defensa.ransomware;
+  if (rw && (rw.relevantes.length > 0 || rw.kpis.victimasPais > 0 || rw.kpis.directos > 0)) {
+    h.push({
+      id: 'intel-ransomware',
+      dominio: 'inteligencia',
+      titulo: rw.kpis.directos > 0
+        ? 'Mención directa de la organización en inteligencia de ransomware'
+        : 'Actividad de ransomware relevante para el país y el sector del cliente',
+      severidad: rw.kpis.directos > 0 ? 'alta' : 'info',
+      confianza: rw.kpis.directos > 0 ? 'media' : 'alta',
+      evidencia: `Inteligencia de ransomware (ransomware.live): ${fmt(rw.kpis.victimasPais)} víctima(s) publicada(s) en ${rw.pais} y ${fmt(rw.kpis.sectorHits)} en el sector del cliente en los últimos 30 días; ${fmt(rw.kpis.gruposActivos)} grupo(s) activo(s). ${rw.kpis.directos > 0 ? `${fmt(rw.kpis.directos)} mención(es) directa(s) de la organización.` : 'Sin menciones directas de la organización.'}`,
+      detalle: rw.relevantes.slice(0, 8).map((v) => `${v.victim} — grupo ${v.group}${v.sector && v.sector !== 'Not Found' ? `, ${v.sector}` : ''}${v.country ? ` (${v.country})` : ''}`),
+      impacto: 'El ransomware es la amenaza de mayor impacto para un despacho jurídico: cifra y exfiltra expedientes confidenciales de clientes. Que haya víctimas en el país y el sector indica campañas activas con técnicas aplicables a esta organización, aunque todavía no exista un ataque directo. Es inteligencia preventiva: anticipa, no confirma compromiso.',
+      consulta: null,
+      remediacion: [
+        'Verificar que los respaldos sean inmutables y probar restauraciones periódicamente (el módulo de Respaldos del SOC ya genera copias .bbg).',
+        'Priorizar el parcheo de las vulnerabilidades KEV (sección 3.5): son el vector de entrada más usado por estos grupos.',
+        'Confirmar EDR/antivirus activo y en modo bloqueo en el 100 % de endpoints.',
+        'Reforzar MFA y la detección de movimiento lateral (UEBA), que es la fase previa al cifrado.',
+        'Mantener activo el monitoreo de Dark Web y filtración de credenciales para anticipar el acceso inicial.',
+      ],
+      responsable: RESP_SOC,
+      esfuerzo: '1 día',
+      plazoDias: rw.kpis.directos > 0 ? 3 : 30,
+      aceptacion: 'Respaldos inmutables verificados, KEV al día y EDR activo en todos los endpoints.',
+      sprint: rw.kpis.directos > 0 ? 's1' : 'continuo',
+    });
+  }
+
+  // ---------------- Defensa avanzada: Seguridad de IA (aisec) ----------------
+
+  const ai = m.defensa.aisec;
+  if (ai) {
+    const criticos = ai.posture.items.filter((it) => it.status === 'critical');
+    for (const it of criticos.slice(0, 3)) {
+      h.push({
+        id: `ia-${it.id}`,
+        dominio: 'ia',
+        titulo: it.category,
+        severidad: it.severity >= 7 ? 'alta' : it.severity >= 5 ? 'media' : 'baja',
+        confianza: 'media',
+        evidencia: `${it.finding} (${it.owasp}).`,
+        detalle: [],
+        impacto: 'La seguridad de IA cubre la fuga de datos confidenciales hacia servicios de IA generativa y el uso de IA no autorizada (Shadow-AI). En un despacho jurídico, subir un expediente a una IA pública puede constituir una violación de la confidencialidad del cliente y de la Ley 1581 de protección de datos.',
+        consulta: null,
+        remediacion: [
+          it.recommendation,
+          'Revisar el módulo Seguridad de IA (aisec) para el detalle por equipo y servicio.',
+        ],
+        responsable: RESP_SOC,
+        esfuerzo: '4 h',
+        plazoDias: it.severity >= 7 ? 14 : 30,
+        aceptacion: 'Condición remediada y verificada en la siguiente postura de seguridad de IA.',
+        sprint: it.severity >= 7 ? 's2' : 's3',
+      });
+    }
+  }
+
+  // ---------------- Defensa avanzada: DDoS / Bots ----------------
+
+  const dd = m.defensa.ddos;
+  if (dd && (dd.resumen.volumetricos > 0 || dd.resumen.bots > 0)) {
+    const alta = [...dd.volumetric, ...dd.bots].filter((s) => s.severidad === 'alta');
+    h.push({
+      id: 'exp-ddos',
+      dominio: 'exposicion',
+      titulo: `Actividad de DDoS y bots contra el perímetro (${fmt(dd.resumen.volumetricos)} volumétrico(s), ${fmt(dd.resumen.bots)} bot(s))`,
+      severidad: alta.length >= 3 ? 'media' : 'baja',
+      confianza: 'media',
+      evidencia: `Sobre ${fmt(dd.resumen.flujos)} flujos analizados por el SonicWall se detectaron ${fmt(dd.resumen.volumetricos)} patrón(es) volumétrico(s) (fan-in/flood) y ${fmt(dd.resumen.bots)} fuente(s) con comportamiento de bot o scraping. ${alta.length} de severidad alta.`,
+      detalle: [...dd.volumetric.slice(0, 4).map((v) => v.descripcion), ...dd.bots.slice(0, 4).map((b) => b.descripcion)],
+      impacto: 'El tráfico volumétrico y de bots busca saturar los servicios publicados o automatizar abuso (scraping, credential-stuffing). El firewall perimetral absorbe la mayor parte; el riesgo es la degradación del servicio legítimo si las fuentes reincidentes no se limitan o bloquean.',
+      consulta: null,
+      remediacion: [
+        'Revisar el módulo DDoS/Bots y bloquear 1-clic las fuentes de severidad alta reincidentes.',
+        'Aplicar rate-limiting y geobloqueo en el SonicWall para los orígenes sin relación con el negocio.',
+        'Para los destinos propios bajo fan-in sostenido, evaluar con el proveedor del enlace una protección anti-DDoS upstream.',
+      ],
+      responsable: RESP_RED,
+      esfuerzo: '3 h',
+      plazoDias: 14,
+      aceptacion: 'Fuentes de alta severidad bloqueadas y rate-limiting activo en los servicios expuestos.',
+      sprint: 's2',
+    });
+  }
+
+  // ---------------- Defensa avanzada: Guardrail del asistente de IA ----------------
+
+  const lg = m.defensa.llmguard;
+  if (lg && (lg.inyeccionesDetectadas > 0 || lg.totalRedacciones > 0)) {
+    h.push({
+      id: 'ia-guardrail',
+      dominio: 'ia',
+      titulo: `Guardrail del asistente de IA del servicio: ${fmt(lg.inyeccionesDetectadas)} inyección(es) y ${fmt(lg.totalRedacciones)} secreto(s) interceptados`,
+      severidad: 'info',
+      confianza: 'alta',
+      evidencia: `En ${fmt(lg.dias)} días, el guardrail inspeccionó ${fmt(lg.llamadasProtegidas)} llamada(s) al asistente de IA del SOC: bloqueó ${fmt(lg.inyeccionesDetectadas)} intento(s) de inyección de prompt y redactó ${fmt(lg.totalRedacciones)} secreto(s) antes de que salieran del perímetro.`,
+      detalle: [
+        ...Object.entries(lg.porCategoria).map(([k, v]) => `Inyección «${k}»: ${fmt(v)}`),
+        ...Object.entries(lg.porTipoRedaccion).map(([k, v]) => `Secreto redactado «${k}»: ${fmt(v)}`),
+      ],
+      impacto: 'Control preventivo que ya funciona: evita que el propio pipeline de IA del servicio filtre credenciales o sea manipulado por inyección de prompts. Se reporta como evidencia de que la IA del SOC opera bajo guardrail, en línea con OWASP LLM Top 10.',
+      consulta: null,
+      remediacion: [
+        'Mantener el guardrail activo (opera en el pipeline del copiloto del SOC).',
+        'Revisar periódicamente las categorías de inyección detectadas para afinar las reglas.',
+      ],
+      responsable: RESP_SOC,
+      esfuerzo: '—',
+      plazoDias: 90,
+      aceptacion: 'Guardrail activo inspeccionando el 100 % de las llamadas de IA del servicio.',
       sprint: 'continuo',
     });
   }

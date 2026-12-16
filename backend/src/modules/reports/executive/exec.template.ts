@@ -586,6 +586,33 @@ function seccionSuperficie(m: ReportMetrics): string {
   </tr></thead><tbody>${filas}</tbody></table>`;
 }
 
+/** Resumen gerencial de las capacidades de defensa avanzada (ransomware, IA, DDoS). */
+function seccionDefensaEjecutiva(m: ReportMetrics): string {
+  const d = m.defensa;
+  if (!d || (!d.ransomware && !d.aisec && !d.ddos && !d.llmguard)) return '';
+  const rw = d.ransomware, ai = d.aisec, dd = d.ddos, lg = d.llmguard;
+  const shadow = ai ? (ai.inventory.network || []).filter((n) => !n.sanctioned).length : 0;
+  const bloqueables = dd ? dd.resumen.volumetricos + dd.resumen.bots : 0;
+
+  const kpis: Kpi[] = [];
+  if (rw) kpis.push({ valor: String(rw.kpis.sectorHits), etiqueta: 'Ransomware en su sector', pie: `${rw.kpis.victimasPais} víctimas en Colombia (30 días)`, color: rw.kpis.sectorHits > 0 ? C.alta : C.ok });
+  if (ai) kpis.push({ valor: `${ai.posture.score}/100`, etiqueta: 'Postura de IA', pie: `${shadow} servicio(s) de IA sin aprobar en uso`, color: ai.posture.score >= 80 ? C.ok : ai.posture.score >= 60 ? C.media : C.crit });
+  if (dd) kpis.push({ valor: String(bloqueables), etiqueta: 'Fuentes de ataque contenibles', pie: 'patrones DDoS/bots sobre el perímetro', color: bloqueables > 0 ? C.media : C.ok });
+  if (lg) kpis.push({ valor: String(lg.inyeccionesDetectadas + lg.totalRedacciones), etiqueta: 'Controles sobre la IA del SOC', pie: `${lg.inyeccionesDetectadas} inyección(es) y ${lg.totalRedacciones} secreto(s) interceptados`, color: C.ok });
+
+  const rows: string[][] = [];
+  if (rw) rows.push(['Inteligencia de ransomware', 'Vigila los grupos de ransomware y a quién están atacando en el país y en el sector legal, para anticipar campañas antes de ser objetivo.', rw.kpis.sectorHits > 0 ? pill('Presión en el sector', C.alta) : pill('Entorno vigilado', C.ok), 'Refuerzo de respaldos y parcheo; monitoreo continuo.']);
+  if (ai) rows.push(['Seguridad de la IA', 'Controla el uso de inteligencia artificial: qué datos confidenciales se suben a IA pública y qué servicios se usan sin aprobación (riesgo de confidencialidad y Ley 1581).', ai.posture.score >= 80 ? pill('Postura sólida', C.ok) : pill('Oportunidades de mejora', C.media), 'Política de IA y bloqueo de servicios no aprobados.']);
+  if (dd) rows.push(['Protección DDoS y bots', 'Detecta intentos de saturación y abuso automatizado contra los servicios publicados; el firewall los absorbe y el SOC bloquea las fuentes reincidentes.', bloqueables > 0 ? pill(`${bloqueables} contenido(s)`, C.media) : pill('Sin incidencias', C.ok), 'Bloqueo de fuentes de alta severidad.']);
+  if (lg) rows.push(['Gobierno de la IA del servicio', 'El asistente de IA que acelera el análisis del SOC está, a su vez, protegido: redacta secretos y bloquea manipulaciones.', pill('Operando', C.ok), 'Inspección automática de cada uso.']);
+
+  return `<h2 style="font-size:15px;color:${C.tinta};margin:26px 0 12px;padding:0 0 6px;border-bottom:2px solid ${C.marca};page-break-after:avoid">Defensa avanzada</h2>
+  ${rich('El servicio no se limita a detectar eventos: incorpora capacidades especializadas que agregan valor al negocio de BBG LATAM —un despacho jurídico cuyo principal activo es la confidencialidad—. Estas capacidades anticipan amenazas de ransomware, controlan el uso de inteligencia artificial, protegen los servicios publicados frente a ataques de saturación y aseguran la propia IA que apoya la operación.')}
+  ${kpiGrid(kpis)}
+  ${tabla(['Capacidad', 'Qué aporta al negocio', 'Estado del periodo', 'Acción del SOC'], rows, { anchos: ['20%', '44%', '16%', '20%'], size: 9.5 })}
+  ${nota('El detalle técnico de cada capacidad —víctimas, servicios, señales y recomendaciones específicas— se encuentra en el informe técnico de operaciones.')}`;
+}
+
 export function buildExecutiveHtml(
   m: ReportMetrics,
   overrides: SeccionesEditables = {},
@@ -667,6 +694,8 @@ export function buildExecutiveHtml(
     ${seccionAlcanceServicio(m.vigilancia, 'exec')}
 
     ${seccionVigilancia(m.vigilancia, 'exec')}
+
+    ${seccionDefensaEjecutiva(m)}
 
     ${h2(6, 'Conclusiones')}
     ${overrides.conclusiones ? rich(overrides.conclusiones) : lista(a.conclusiones)}

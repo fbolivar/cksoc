@@ -930,6 +930,130 @@ function seccionSuperficieTech(m: TechMetrics): string {
   <p style="font-size:9px;color:${C.suave};margin:3px 0 11px;font-style:italic">${esc(notaAsm)}</p>`;
 }
 
+/** h2 sin numerar (secciones extendidas). */
+function h2x(t: string): string {
+  return `<h2 style="font-size:14.5px;color:${C.tinta};margin:24px 0 11px;padding:0 0 6px;border-bottom:2px solid ${C.marca};page-break-after:avoid">${esc(t)}</h2>`;
+}
+
+/** Defensa avanzada: ransomware intel, seguridad de IA, DDoS/bots y guardrail de IA. */
+function seccionDefensaAvanzada(m: TechMetrics): string {
+  const d = m.defensa;
+  if (!d || (!d.ransomware && !d.aisec && !d.ddos && !d.llmguard)) return '';
+  let out = h2x('Defensa avanzada');
+  out += rich('Capacidades especializadas que extienden el SOC más allá de la detección clásica de eventos: inteligencia de ransomware, seguridad de la IA (fuga de datos y uso no autorizado), protección frente a DDoS/bots y guardrail del propio asistente de IA del servicio. Cada bloque alimenta el plan de acción y la hoja de ruta de las secciones anteriores.');
+
+  // --- Ransomware intel ---
+  const rw = d.ransomware;
+  if (rw) {
+    out += h3('Inteligencia de ransomware');
+    out += queAporta('Rastrea los grupos de ransomware y sus víctimas publicadas (sitios de extorsión) para **anticipar** campañas que apliquen al país y al sector del cliente. Para un despacho jurídico es la amenaza de mayor impacto: cifra y filtra expedientes confidenciales. No confirma un ataque; avisa de la presión del entorno para reforzar respaldos, parcheo y EDR antes de ser objetivo.');
+    out += kpiGrid([
+      { valor: fmt(rw.kpis.victimasPais), etiqueta: `Víctimas en ${esc(rw.pais)}`, pie: 'últimos 30 días' },
+      { valor: fmt(rw.kpis.sectorHits), etiqueta: 'En el sector del cliente', pie: 'servicios profesionales/legal', color: rw.kpis.sectorHits > 0 ? C.alta : C.ok },
+      { valor: fmt(rw.kpis.gruposActivos), etiqueta: 'Grupos activos', pie: 'con publicaciones' },
+      { valor: fmt(rw.kpis.directos), etiqueta: 'Menciones directas', pie: 'de la organización', color: rw.kpis.directos > 0 ? C.crit : C.ok },
+    ]);
+    if (rw.relevantes.length) {
+      out += tabla(
+        ['Víctima', 'Grupo', 'Sector', 'País'],
+        rw.relevantes.slice(0, 10).map((v) => [esc(v.victim), mono(v.group), esc(v.sector && v.sector !== 'Not Found' ? v.sector : '—'), esc(v.country || '—')]),
+        { anchos: ['38%', '22%', '28%', '12%'], size: 9 }
+      );
+      out += nota('Víctimas publicadas por grupos de ransomware, filtradas por relevancia (país y sector del cliente). La presencia aquí NO implica relación con la organización: es señal de campañas activas en su entorno.');
+    }
+    if (rw.topGrupos.length) {
+      out += h3('Grupos de ransomware más activos');
+      out += tabla(
+        ['Grupo', 'Víctimas publicadas'],
+        rw.topGrupos.slice(0, 8).map((g) => [mono(g.group), fmt(g.count)]),
+        { anchos: ['70%', '30%'] }
+      );
+    }
+  }
+
+  // --- Seguridad de IA (aisec) ---
+  const ai = d.aisec;
+  if (ai) {
+    out += h3('Seguridad de IA (postura, Shadow-AI y exfiltración a GenAI)');
+    out += queAporta('Vigila **cómo usa la organización la inteligencia artificial**: qué servicios de IA se usan sin aprobación (Shadow-AI), cuántos datos se suben a IA generativa (posible fuga de información confidencial) y el comportamiento de Microsoft 365 Copilot. En un bufete, enviar un expediente a una IA pública puede violar la confidencialidad del cliente y la Ley 1581. La postura se califica contra el OWASP Top 10 de IA (ASI/LLM).');
+    out += kpiGrid([
+      { valor: `${ai.posture.score}/100`, etiqueta: 'Postura de IA', pie: 'mayor es mejor', color: ai.posture.score >= 80 ? C.ok : ai.posture.score >= 60 ? C.media : C.crit },
+      { valor: fmt(ai.exfil.flagged), etiqueta: 'Equipos exfiltrando', pie: `${ai.exfil.totalSentMB} MB a IA`, color: ai.exfil.flagged > 0 ? C.crit : C.ok },
+      { valor: fmt(ai.posture.items.filter((i) => i.status === 'critical').length), etiqueta: 'Hallazgos críticos', pie: 'en la postura de IA', color: ai.posture.items.some((i) => i.status === 'critical') ? C.crit : C.ok },
+      { valor: fmt((ai.inventory.network || []).filter((n) => !n.sanctioned).length), etiqueta: 'Servicios no aprobados', pie: 'Shadow-AI en uso', color: (ai.inventory.network || []).some((n) => !n.sanctioned) ? C.alta : C.ok },
+    ]);
+    out += tabla(
+      ['', 'Riesgo (OWASP IA)', 'Hallazgo', 'Recomendación'],
+      ai.posture.items.map((it) => [
+        pill(it.status === 'critical' ? 'crítico' : it.status === 'warn' ? 'atención' : 'ok', it.status === 'critical' ? C.crit : it.status === 'warn' ? C.media : C.ok),
+        `${esc(it.category)}<br><span style="color:${C.suave};font-size:8px">${esc(it.owasp)}</span>`,
+        esc(it.finding),
+        esc(it.recommendation),
+      ]),
+      { anchos: ['8%', '22%', '34%', '36%'], size: 8.5 }
+    );
+    const shadow = (ai.inventory.network || []).filter((n) => !n.sanctioned);
+    if (shadow.length) {
+      out += h3('Servicios de IA en uso sin aprobación (Shadow-AI)');
+      out += tabla(
+        ['Servicio', 'Proveedor', 'Equipos', 'Accesos'],
+        shadow.slice(0, 10).map((n) => [esc(n.name), esc(n.vendor || '—'), fmt(n.devices), fmt(n.hits)]),
+        { anchos: ['34%', '28%', '19%', '19%'], size: 9 }
+      );
+    }
+  }
+
+  // --- DDoS / Bots ---
+  const dd = d.ddos;
+  if (dd) {
+    out += h3('DDoS y bots (perímetro)');
+    out += queAporta('Detecta en los flujos del firewall los patrones de **saturación volumétrica** (muchos orígenes golpeando un destino) y de **bots/scraping** (un origen automatizado abusando de un servicio). El firewall absorbe la mayor parte; el valor es identificar y bloquear las fuentes reincidentes antes de que degraden el servicio legítimo.');
+    out += kpiGrid([
+      { valor: fmt(dd.resumen.flujos), etiqueta: 'Flujos analizados', pie: `ventana ${esc(dd.range)}` },
+      { valor: fmt(dd.resumen.volumetricos), etiqueta: 'Patrones volumétricos', pie: 'fan-in / flood', color: dd.resumen.volumetricos > 0 ? C.alta : C.ok },
+      { valor: fmt(dd.resumen.bots), etiqueta: 'Fuentes tipo bot', pie: 'scraping / automatización', color: dd.resumen.bots > 0 ? C.alta : C.ok },
+    ], 3);
+    const señales = [
+      ...dd.volumetric.slice(0, 4).map((v) => ({ tipo: v.tipo, obj: v.target, sev: v.severidad, desc: v.descripcion })),
+      ...dd.bots.slice(0, 5).map((b) => ({ tipo: b.tipo, obj: `${b.source} → ${b.target}`, sev: b.severidad, desc: b.descripcion })),
+    ];
+    if (señales.length) {
+      out += tabla(
+        ['Tipo', 'Objetivo', 'Sev.', 'Descripción'],
+        señales.map((s) => [mono(s.tipo), mono(s.obj), pill(s.sev, s.sev === 'alta' ? C.crit : s.sev === 'media' ? C.media : C.baja), esc(s.desc)]),
+        { anchos: ['12%', '20%', '8%', '60%'], size: 8.5 }
+      );
+      out += nota('Los destinos propios bajo fan-in suelen ser las IP WAN del firewall (ETB/Claro): el equipo absorbe el tráfico. Las fuentes de alta severidad se pueden bloquear a 1-clic desde el módulo DDoS/Bots.');
+    }
+  }
+
+  // --- Guardrail de IA ---
+  const lg = d.llmguard;
+  if (lg) {
+    out += h3('Guardrail del asistente de IA del servicio');
+    out += queAporta('El SOC opera un **asistente de IA** (copiloto) para acelerar el análisis. Este guardrail inspecciona cada llamada: **redacta secretos** (claves, credenciales) antes de que salgan y **bloquea intentos de inyección de prompt**. Es un control preventivo sobre la propia IA del servicio, alineado con el OWASP LLM Top 10 — evidencia de que la IA que apoya la operación está, a su vez, protegida.');
+    out += kpiGrid([
+      { valor: fmt(lg.llamadasProtegidas), etiqueta: 'Llamadas inspeccionadas', pie: `últimos ${fmt(lg.dias)} días` },
+      { valor: fmt(lg.inyeccionesDetectadas), etiqueta: 'Inyecciones bloqueadas', pie: 'prompt-injection', color: lg.inyeccionesDetectadas > 0 ? C.alta : C.ok },
+      { valor: fmt(lg.totalRedacciones), etiqueta: 'Secretos redactados', pie: 'antes de salir', color: lg.totalRedacciones > 0 ? C.alta : C.ok },
+    ], 3);
+    const cats = Object.entries(lg.porCategoria);
+    const reds = Object.entries(lg.porTipoRedaccion);
+    if (cats.length || reds.length) {
+      out += tabla(
+        ['Categoría de inyección', 'Veces', 'Tipo de secreto redactado', 'Veces'],
+        Array.from({ length: Math.max(cats.length, reds.length) }).map((_, i) => [
+          cats[i] ? esc(cats[i][0]) : '', cats[i] ? fmt(cats[i][1]) : '',
+          reds[i] ? esc(reds[i][0]) : '', reds[i] ? fmt(reds[i][1]) : '',
+        ]),
+        { anchos: ['34%', '12%', '34%', '12%'], size: 9 }
+      );
+    }
+  }
+
+  return out;
+}
+
 export function buildTechnicalHtml(m: TechMetrics): string {
   const a = analizarTecnico(m);
   const logo = logoDataUri();
@@ -1000,6 +1124,8 @@ export function buildTechnicalHtml(m: TechMetrics): string {
 
     ${h2(4, 'Red y ancho de banda')}
     ${seccionRed(m)}
+
+    ${seccionDefensaAvanzada(m)}
 
     ${h2(5, 'Observaciones del analista')}
     ${rich(a.observaciones, 11)}

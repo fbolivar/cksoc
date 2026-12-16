@@ -21,6 +21,10 @@ import { getPorts, getUsers, type PortRow, type UserRow } from '../../hygiene/hy
 import { listSuppressions, getCustomRules, type Suppression } from '../../detection/detection.service';
 import { getMatches, type IocMatch } from '../../threatintel/threatintel.service';
 import { getInterfacePeriod, type IfacePeriodStat } from '../../netperf/netperf.service';
+import { getOverview as getRansomwareOverview, type RwOverview } from '../../ransomware/ransomware.service';
+import { getOverview as getAiSecOverview, type AiOverview } from '../../aisec/aisec.service';
+import { getDdosBots, type DdosReport } from '../../ddos/ddos.service';
+import { getGuardStats, type GuardStats } from '../../llm-guard/llm-guard.service';
 import { SLA_TARGETS, type Severity as SevIncidente } from '../../metrics/metrics.service';
 import { type Periodo, periodoAnterior } from '../executive/periodo';
 import { collectSuperficie, type SuperficieExterna } from '../executive/exec.data';
@@ -133,6 +137,14 @@ export interface RedData {
   interfaces: IfacePeriodStat[];    // rendimiento por interfaz (NPM) en el periodo
 }
 
+/** Defensa avanzada: módulos especializados (ransomware intel, seguridad de IA, DDoS/bots, guardrail de IA). */
+export interface DefensaAvanzada {
+  ransomware: RwOverview | null;
+  aisec: AiOverview | null;
+  ddos: DdosReport | null;
+  llmguard: GuardStats | null;
+}
+
 export interface TechMetrics {
   periodo: Periodo;
   generadoEn: string;
@@ -140,6 +152,7 @@ export interface TechMetrics {
   cliente: string;
   superficie: SuperficieExterna;
   vigilancia?: Vigilancia;
+  defensa: DefensaAvanzada;
 
   // Volumen
   total: number;
@@ -876,6 +889,22 @@ export async function collectTechMetrics(p: Periodo, titulo: string): Promise<Te
   const superficie = await collectSuperficie();
   const vigilancia = await collectVigilancia(720).catch(() => undefined);
 
+  // Defensa avanzada: módulos especializados. Rangos acotados a lo que cada módulo
+  // soporta (aisec '30d' puede sobrecargar el indexer → '7d'; ddos opera en ventanas
+  // cortas → '7d'). Tolerante a fallos: cada uno puede venir nulo sin romper el informe.
+  const [rwOverview, aisecOverview, ddosReport, llmguardStats] = await Promise.all([
+    getRansomwareOverview(30).catch(() => null),
+    getAiSecOverview('7d').catch(() => null),
+    getDdosBots('7d').catch(() => null),
+    getGuardStats(30).catch(() => null),
+  ]);
+  const defensa: DefensaAvanzada = {
+    ransomware: rwOverview,
+    aisec: aisecOverview,
+    ddos: ddosReport,
+    llmguard: llmguardStats,
+  };
+
   // Reescritura de la marca/dominio legado del cliente (p. ej. correos @col-law.com de
   // la identidad UEBA) por el dominio vigente, para no filtrar la marca anterior en el
   // entregable. No altera la detección, solo la presentación.
@@ -901,6 +930,7 @@ export async function collectTechMetrics(p: Periodo, titulo: string): Promise<Te
     cliente: env.REPORT_CLIENT_NAME || '',
     superficie,
     vigilancia,
+    defensa,
 
     total,
     porNivel,

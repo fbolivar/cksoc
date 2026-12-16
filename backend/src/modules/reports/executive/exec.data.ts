@@ -19,6 +19,18 @@ import { getCompliance } from '../../compliance/compliance.service';
 import { SLA_TARGETS, type Severity as SevIncidente } from '../../metrics/metrics.service';
 import { resolvePeriodo, periodoAnterior, type Periodo } from './periodo';
 import { collectVigilancia, type Vigilancia } from '../vigilancia.data';
+import { getOverview as getRansomwareOverview, type RwOverview } from '../../ransomware/ransomware.service';
+import { getOverview as getAiSecOverview, type AiOverview } from '../../aisec/aisec.service';
+import { getDdosBots, type DdosReport } from '../../ddos/ddos.service';
+import { getGuardStats, type GuardStats } from '../../llm-guard/llm-guard.service';
+
+/** Capacidades de defensa avanzada, resumidas para el nivel gerencial. */
+export interface DefensaAvanzadaExec {
+  ransomware: RwOverview | null;
+  aisec: AiOverview | null;
+  ddos: DdosReport | null;
+  llmguard: GuardStats | null;
+}
 
 export interface ThreatOrigin { country: string; count: number }
 export interface BlockedIp { ip: string; motivo: string | null; fecha: string }
@@ -89,6 +101,7 @@ export interface ReportMetrics {
   cliente: string;
   superficie: SuperficieExterna;
   vigilancia?: Vigilancia;
+  defensa?: DefensaAvanzadaExec;
 
   // --- Volumen y severidad ---
   totalEventos: number;
@@ -647,11 +660,19 @@ export async function collectMetrics(entrada: Periodo | string): Promise<ReportM
 
   const superficie = await collectSuperficie();
   const vigilancia = await collectVigilancia(720).catch(() => undefined);
+  const [rwD, aiD, ddD, lgD] = await Promise.all([
+    getRansomwareOverview(30).catch(() => null),
+    getAiSecOverview('7d').catch(() => null),
+    getDdosBots('7d').catch(() => null),
+    getGuardStats(30).catch(() => null),
+  ]);
+  const defensa: DefensaAvanzadaExec = { ransomware: rwD, aisec: aiD, ddos: ddD, llmguard: lgD };
   return {
     periodo: p,
     cliente: env.REPORT_CLIENT_NAME || '',
     superficie,
     vigilancia,
+    defensa,
     mes: p.mes,
     periodoLabel: p.label,
     rangoTexto: p.rangoTexto,
