@@ -38,7 +38,7 @@ export function seccionAlcanceServicio(v: Vigilancia | undefined, modo: 'exec' |
       n: 2, activo: true,
       titulo: 'Detección',
       desc: 'Detectores automáticos que disparan una alerta en cuanto aparece una amenaza, aunque nadie esté mirando.',
-      metrica: `<b>${num(v?.cred.total)}</b> credenciales filtradas y <b>${num(o?.mfaFail)}</b> ataques de identidad frenados por MFA${v?.aisec ? ` · IA monitoreada (${num(v.aisec.jailbreak + v.aisec.xpia)} intentos de abuso)` : ''}`,
+      metrica: `<b>${num(o?.mfaFail)}</b> ataques de identidad frenados por MFA${(v?.cred.total ?? 0) > 0 ? ` y <b>${num(v?.cred.total)}</b> credenciales filtradas detectadas` : ''}${v?.aisec ? ` · IA monitoreada (${num(v.aisec.jailbreak + v.aisec.xpia)} intentos de abuso)` : ''}`,
       modulos: 'ITDR · Persistencia de identidad · Anti-BEC · Riesgo de datos en nube · OAuth · Ransomware Intel · Seguridad de IA · ASM · DRP · Exposición de credenciales · UEBA',
     },
     {
@@ -52,7 +52,7 @@ export function seccionAlcanceServicio(v: Vigilancia | undefined, modo: 'exec' |
       n: 4, activo: false,
       titulo: 'Postura',
       desc: 'Mide qué tan expuesto está el cliente y da el camino para bajar el riesgo.',
-      metrica: `<b>${num(v?.asm.total)}</b> hallazgos de superficie externa (${num(v?.asm.criticos)} críticos) · <b>${num(v?.drp.total)}</b> dominios de suplantación${(v?.cumplimiento||[]).length ? ` · ${(v?.cumplimiento||[]).length} marcos de cumplimiento monitoreados (Ley 1581, ISO 27001…)` : ''}`,
+      metrica: `<b>${num(v?.asm.total)}</b> hallazgos de superficie externa (${num(v?.asm.criticos)} críticos)${(v?.drp.total ?? 0) > 0 ? ` · <b>${num(v?.drp.total)}</b> dominios de suplantación` : ''}${(v?.cumplimiento||[]).length ? ` · ${(v?.cumplimiento||[]).length} marcos de cumplimiento monitoreados (Ley 1581, ISO 27001…)` : ''}`,
       modulos: 'Scorecard A-F · Vulnerabilidades · Hardening CIS · Posturas de correo y permisos · Cumplimiento',
     },
     {

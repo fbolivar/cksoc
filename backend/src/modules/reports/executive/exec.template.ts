@@ -21,7 +21,7 @@ import { resolve } from 'node:path';
 import type { ReportMetrics } from './exec.data';
 import { seccionVigilancia } from '../vigilancia.template';
 import { seccionAlcanceServicio } from '../service-scope.template';
-import { analizar, ETIQUETA_CRITICIDAD, duracionTexto, type Analisis, type AccionPlan, type FaseRuta, type Criticidad } from './exec.analysis';
+import { analizar, ETIQUETA_CRITICIDAD, duracionTexto, esPrimerInforme, servicioInicioTexto, type Analisis, type AccionPlan, type FaseRuta, type Criticidad } from './exec.analysis';
 import { fechaLarga, etiquetaBucket } from './periodo';
 
 // --------------------------------------------------------------------------
@@ -315,8 +315,8 @@ function seccionResultados(m: ReportMetrics, a: Analisis, ov: SeccionesEditables
   let out = kpiGrid(kpis);
   out += rich(ov.resultados || a.resultados);
 
-  // Comparativo
-  if (m.anterior) {
+  // Comparativo (se omite en el primer informe: no hay periodo anterior comparable)
+  if (m.anterior && !esPrimerInforme(m)) {
     out += h3('Comparación con el periodo anterior');
     out += graficoComparativo(m);
   }
@@ -369,6 +369,7 @@ function seccionResultados(m: ReportMetrics, a: Analisis, ov: SeccionesEditables
   // Amenazas y equipos
   if (m.topAmenazas.length > 0) {
     out += h3('Situaciones más frecuentes detectadas');
+    out += rich('Esta tabla resume los **tipos de situación que más veces activaron el monitoreo** durante el periodo, ordenados por frecuencia. No son incidentes confirmados: son las categorías de actividad que el sistema marca para revisión (por ejemplo, intentos de acceso, exploración desde Internet o avisos de los sistemas). Para la operación representa **dónde se concentra el ruido y la presión del periodo**: ayuda a priorizar el afinamiento de las reglas y a anticipar qué tipo de amenaza es más probable que llegue a convertirse en un caso.');
     out += tabla(
       ['Situación detectada', 'Veces registrada'],
       m.topAmenazas.slice(0, 8).map((t) => [esc(t.tipo), fmt(t.conteo)]),
@@ -378,6 +379,7 @@ function seccionResultados(m: ReportMetrics, a: Analisis, ov: SeccionesEditables
   }
   if (m.equiposMasAfectados.length > 0) {
     out += h3('Equipos con mayor actividad registrada');
+    out += rich('Esta tabla muestra los **equipos que más registros de actividad generaron** en el periodo. Un número alto **no significa que el equipo esté comprometido ni en riesgo**: casi siempre indica que es un equipo muy usado o que presta servicios a muchos usuarios (por ejemplo, un servidor o el equipo de alguien con alta actividad). Para la operación sirve para **entender dónde se concentra el trabajo del día a día** y para notar cambios: si un equipo que antes era silencioso aparece de pronto en los primeros lugares, conviene revisarlo.');
     out += tabla(
       ['Equipo', 'Registros de actividad'],
       m.equiposMasAfectados.slice(0, 6).map((t) => [esc(t.equipo), fmt(t.conteo)]),
@@ -400,6 +402,7 @@ function seccionResultados(m: ReportMetrics, a: Analisis, ov: SeccionesEditables
   const ps = m.postura;
   if (ps) {
     out += h3('Estado de actualización y configuración de los equipos');
+    out += rich('Más allá de los ataques del periodo, esta sección mide **qué tan al día y bien configurados están los equipos del cliente** — es decir, su exposición de fondo. Las "debilidades de software" son fallas ya publicadas por los fabricantes (con corrección disponible) que siguen presentes mientras no se actualice; el "nivel de configuración segura" compara los servidores contra un estándar internacional (CIS). Para la operación representa **el terreno que un atacante encontraría si lograra entrar**: cuantas menos debilidades y mejor configuración, menos lejos podría llegar. Es, por tanto, el foco natural del mantenimiento y de la inversión del próximo periodo.');
     const filas: string[][] = [
       ['Debilidades de software conocidas', `${ps.vulnTotalAprox ? '≥ ' : ''}${fmt(ps.vulnTotal)}`, `Fallas ya publicadas por los fabricantes, con corrección generalmente disponible.${ps.vulnTotalAprox ? ' El conteo exacto supera el límite de la consulta; la cifra es un mínimo.' : ''}`],
       ['De nivel crítico', `<b style="color:${C.crit}">${fmt(ps.vulnCriticas)}</b>`, 'Deben corregirse con prioridad sobre cualquier otro mantenimiento.'],
@@ -418,21 +421,23 @@ function seccionResultados(m: ReportMetrics, a: Analisis, ov: SeccionesEditables
 
 function seccionAnalisis(m: ReportMetrics, a: Analisis, ov: SeccionesEditables): string {
   let out = rich(ov.analisis || a.analisis);
-  out += graficoTendencia(m);
+  // La tendencia histórica se omite en el primer informe (no hay histórico comparable del servicio).
+  if (!esPrimerInforme(m)) out += graficoTendencia(m);
 
   // Hallazgos priorizados
   if (a.hallazgos.length) {
     out += h3('Situaciones identificadas, ordenadas por prioridad');
     out += tabla(
-      ['#', 'Prioridad', 'Situación', 'Qué se observó', 'Qué implica para la organización'],
+      ['#', 'Prioridad', 'Situación', 'Qué se observó', 'A qué afecta', 'Qué implica para la organización'],
       a.hallazgos.map((hg, i) => [
         String(i + 1),
         pill(ETIQUETA_CRITICIDAD[hg.criticidad], COLOR_CRIT[hg.criticidad]),
         `<b>${esc(hg.titulo)}</b>`,
         esc(hg.observacion),
+        `<span style="color:${C.texto}">${esc(hg.afecta)}</span>`,
         esc(hg.impacto),
       ]),
-      { anchos: ['4%', '10%', '20%', '33%', '33%'], size: 9.5 }
+      { anchos: ['3%', '9%', '17%', '27%', '21%', '23%'], size: 9 }
     );
   }
 
@@ -531,7 +536,9 @@ function seccionAnexos(m: ReportMetrics): string {
 
 El estado de actualización, de configuración segura y de cumplimiento refleja la situación vigente al momento de generar el documento, no un promedio del periodo, ya que se trata de condiciones acumulativas y no de sucesos puntuales.
 
-La comparación con el periodo anterior se realiza contra un intervalo de la misma duración inmediatamente precedente, para que las cifras sean comparables entre sí.`,
+${esPrimerInforme(m)
+    ? 'Por tratarse del primer informe del servicio, no existe un periodo anterior con el cual comparar; las cifras aquí presentadas constituyen la línea base. A partir del próximo informe, la comparación se realizará contra el intervalo de la misma duración inmediatamente precedente.'
+    : 'La comparación con el periodo anterior se realiza contra un intervalo de la misma duración inmediatamente precedente, para que las cifras sean comparables entre sí.'}`,
     10.5
   );
 
@@ -615,7 +622,7 @@ export function buildExecutiveHtml(
         <tr><td style="padding:5px 14px;width:26%;color:${C.suave}">Periodo evaluado</td><td style="padding:5px 14px"><b>${esc(m.rangoTexto)}</b> (${m.periodo.dias} día${m.periodo.dias === 1 ? '' : 's'})</td></tr>
         <tr><td style="padding:5px 14px;color:${C.suave}">Fecha de emisión</td><td style="padding:5px 14px">${esc(fechaGen)}</td></tr>
         <tr><td style="padding:5px 14px;color:${C.suave}">Elaborado por</td><td style="padding:5px 14px">Centro de Operaciones de Seguridad — HexWatch</td></tr>
-        <tr><td style="padding:5px 14px;color:${C.suave}">Dirigido a</td><td style="padding:5px 14px">Dirección General y Comité de Seguridad de la Información</td></tr>
+        <tr><td style="padding:5px 14px;color:${C.suave}">Dirigido a</td><td style="padding:5px 14px">Dirección de ${esc(m.cliente || 'la organización')}</td></tr>
         <tr><td style="padding:5px 14px;color:${C.suave}">Clasificación</td><td style="padding:5px 14px">Uso interno — Confidencial</td></tr>
       </table>
     </div>
@@ -685,7 +692,7 @@ export function buildExecutiveHtml(
         <tr>
           <td style="width:45%;border-top:1px solid ${C.tinta};padding-top:5px;text-align:center">Elaboró<br><span style="color:${C.suave};font-size:9px">Centro de Operaciones de Seguridad</span></td>
           <td style="width:10%"></td>
-          <td style="width:45%;border-top:1px solid ${C.tinta};padding-top:5px;text-align:center">Revisó y aprobó<br><span style="color:${C.suave};font-size:9px">Comité de Seguridad de la Información</span></td>
+          <td style="width:45%;border-top:1px solid ${C.tinta};padding-top:5px;text-align:center">Revisó y aprobó<br><span style="color:${C.suave};font-size:9px">Dirección de ${esc(m.cliente || 'la organización')}</span></td>
         </tr>
       </table>
     </div>
@@ -713,7 +720,7 @@ export function buildExecutiveHtml(
       <div style="font-size:16px;color:#e5e7eb">${esc(m.periodoLabel)}</div>
       <div style="font-size:11px;color:#9aa1ab;margin-top:4px">${esc(m.rangoTexto)}</div>
       <div style="margin-top:34px;font-size:11.5px;color:#b6bcc5">Centro de Operaciones de Seguridad</div>
-      <div style="margin-top:3px;font-size:11.5px;color:#b6bcc5">Dirigido a la Dirección y al Comité de Seguridad de la Información</div>
+      <div style="margin-top:3px;font-size:11.5px;color:#b6bcc5">Dirigido a la Dirección de ${esc(m.cliente || 'la organización')}</div>
       <div style="margin-top:22px;font-size:10px;color:#8b929c">Documento alineado a ISO/IEC 27001:2022 &middot; Clasificación: uso interno</div>
       <div style="margin-top:6px;font-size:10px;color:#8b929c">Emitido el ${esc(fechaGen)}</div>
     </div>
@@ -732,6 +739,7 @@ export function buildExecutiveHtml(
 /** Resumen ejecutivo: lo unico que un directivo leera con seguridad. */
 export function resumenEjecutivo(m: ReportMetrics, a?: Analisis): string {
   const an = a ?? analizar(m);
+  const cliente = m.cliente || 'la organización';
   const criticos = an.hallazgos.filter((h) => h.criticidad === 'critica' || h.criticidad === 'alta');
   const partes: string[] = [];
 
@@ -744,13 +752,25 @@ export function resumenEjecutivo(m: ReportMetrics, a?: Analisis): string {
     : m.semaforo === 'verde'
       ? ` De los ${fmt(revisadas)} evento(s) que requirieron revisión de un analista, tras el análisis se concluyó que ninguno constituyó un incidente de seguridad confirmado.`
       : ` Los ${fmt(revisadas)} evento(s) de mayor severidad fueron revisados y analizados por el equipo.`;
+  const cobTxt = m.agentesTotal > 0
+    ? `con una cobertura del ${m.coberturaPct} % de los equipos (${fmt(m.agentesActivos)} de ${fmt(m.agentesTotal)} equipos del cliente activos y reportando al cierre del periodo)`
+    : `sobre los equipos del cliente incorporados al monitoreo`;
   partes.push(
-    `Durante ${m.periodoLabel} la organización mantuvo vigilancia permanente sobre su infraestructura tecnológica, con una cobertura del ${m.coberturaPct} % de los equipos registrados. La plataforma procesó ${fmt(m.totalEventos)} registros de actividad y clasificó ${fmt(m.criticos)} de ellos en severidad máxima.${fpFrase} ${m.gestion.total > 0 ? `El equipo de seguridad gestionó ${fmt(m.gestion.total)} caso(s) formales, de los cuales resolvió el ${m.gestion.tasaResolucion ?? 0} % dentro del periodo.` : 'Ninguna situación requirió abrir un caso formal de atención.'} No se registró interrupción de servicios ni pérdida de información atribuible a un incidente de seguridad.`
+    `Durante ${m.periodoLabel}, **${cliente}** mantuvo vigilancia permanente sobre su infraestructura tecnológica, ${cobTxt}. La plataforma procesó ${fmt(m.totalEventos)} registros de actividad y clasificó ${fmt(m.criticos)} de ellos en severidad máxima.${fpFrase} ${m.gestion.total > 0 ? `El equipo de seguridad gestionó ${fmt(m.gestion.total)} caso(s) formales, de los cuales resolvió el ${m.gestion.tasaResolucion ?? 0} % dentro del periodo.` : 'Ninguna situación requirió abrir un caso formal de atención.'} No se registró interrupción de servicios ni pérdida de información atribuible a un incidente de seguridad.`
   );
 
   if (criticos.length > 0) {
+    const detalle = criticos
+      .slice(0, 4)
+      .map((h) => `**${h.titulo}** (prioridad ${ETIQUETA_CRITICIDAD[h.criticidad].toLowerCase()}): ${h.afecta}`)
+      .map((s) => `- ${s}`)
+      .join('\n');
     partes.push(
-      `**Atención requerida.** Se identificaron ${criticos.length} situación(es) de prioridad alta o crítica que dependen de una decisión de la Dirección: ${criticos.slice(0, 3).map((h) => h.titulo.toLowerCase()).join('; ')}. El plan de acción de este informe detalla el responsable, la fecha objetivo y la forma de verificar cada una.`
+      `**Atención requerida.** Se identificaron ${criticos.length} situación(es) de prioridad alta o crítica que dependen de una decisión de la Dirección. Se detallan a continuación, indicando a qué afectan:`
+    );
+    partes.push(detalle);
+    partes.push(
+      'Para cada una, la sección “Plan de acción” de este informe define el responsable, la fecha objetivo y la forma de verificar su cierre en el próximo informe.'
     );
   } else {
     partes.push(
@@ -758,21 +778,25 @@ export function resumenEjecutivo(m: ReportMetrics, a?: Analisis): string {
     );
   }
 
-  const v = m.variacion.criticos;
-  const sinBase = !m.anterior || m.anterior.totalEventos === 0;
-  partes.push(
-    `**Evolución.** ${
-      sinBase
-        ? 'El periodo equivalente anterior no cuenta con datos en la plataforma, por lo que este informe constituye la línea base contra la cual se medirán los siguientes.'
-        : v === null
+  const inicioTxt = servicioInicioTexto();
+  if (esPrimerInforme(m)) {
+    partes.push(
+      `**Línea base.** Este es el **primer informe del servicio**${inicioTxt ? `, que inició el ${inicioTxt}` : ''}; no existe un periodo anterior con el cual comparar. Las cifras aquí presentadas constituyen la línea base contra la cual se medirá la evolución en los próximos informes.`
+    );
+  } else {
+    const v = m.variacion.criticos;
+    partes.push(
+      `**Evolución.** ${
+        v === null
           ? 'Aún no se dispone de una base comparable suficiente para evaluar la tendencia.'
           : Math.abs(v) < 5
             ? 'La actividad de máxima severidad se mantuvo estable respecto al periodo anterior.'
             : v > 0
               ? `La actividad de máxima severidad aumentó un ${v} % respecto al periodo anterior, lo que amerita seguimiento.`
               : `La actividad de máxima severidad disminuyó un ${Math.abs(v)} % respecto al periodo anterior.`
-    }`
-  );
+      }`
+    );
+  }
 
   return partes.join('\n\n');
 }

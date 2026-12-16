@@ -22,6 +22,7 @@ export interface Hallazgo {
   criticidad: Criticidad;
   observacion: string;   // que se observo
   impacto: string;       // que implica para la organizacion
+  afecta: string;        // equipos / servicios / aplicaciones afectados
   recomendacion: string; // que se recomienda hacer
   accion: string;        // accion concreta y verificable
   responsable: string;
@@ -111,6 +112,27 @@ function fechaObjetivo(desdeIso: string, dias: number): string {
   return fechaLarga(new Date(new Date(desdeIso).getTime() + dias * 86_400_000).toISOString());
 }
 
+/** Fecha de inicio del servicio (YYYY-MM-DD en .env), en texto largo si está definida. */
+const SERVICIO_INICIO_ISO = (process.env.REPORT_SERVICE_START || '').trim();
+export function servicioInicioTexto(): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(SERVICIO_INICIO_ISO)) return null;
+  return fechaLarga(`${SERVICIO_INICIO_ISO}T12:00:00.000Z`);
+}
+
+/**
+ * Es el PRIMER informe del servicio: no hay un periodo anterior con datos
+ * comparables (el servicio inició dentro o justo antes de este periodo).
+ */
+export function esPrimerInforme(m: ReportMetrics): boolean {
+  if (!m.anterior) return true;
+  if (m.anterior.totalEventos === 0 && m.anterior.incidentes === 0) return true;
+  // Si el inicio del servicio cae dentro del periodo o después de su arranque, es el primero.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(SERVICIO_INICIO_ISO) && m.periodo?.desde) {
+    return m.periodo.desde <= SERVICIO_INICIO_ISO;
+  }
+  return false;
+}
+
 // --------------------------------------------------------------------------
 // Deteccion de hallazgos
 // --------------------------------------------------------------------------
@@ -133,6 +155,7 @@ export function detectarHallazgos(m: ReportMetrics): Hallazgo[] {
       criticidad: 'critica',
       observacion: `Se identificaron ${fmt(ps.vulnKev)} falla(s) de seguridad en los sistemas de la organización que, según el catálogo oficial de amenazas conocidas de la agencia de ciberseguridad de Estados Unidos (CISA), están siendo aprovechadas activamente por atacantes en este momento.`,
       impacto: 'Son las fallas con mayor probabilidad de ser utilizadas en un ataque real. Su explotación podría derivar en pérdida o secuestro de información, interrupción de los servicios y costos de recuperación no presupuestados.',
+      afecta: `${fmt(ps.equiposConVuln)} equipo(s) del cliente con software desactualizado (servidores y estaciones de trabajo).`,
       recomendacion: 'Aplicar las actualizaciones correspondientes de forma prioritaria, por encima de cualquier otra tarea de mantenimiento, dentro de una ventana de cambio controlada.',
       accion: 'Actualizar (parchear) el 100 % de los sistemas con fallas de explotación activa conocida.',
       responsable: RESP_TI,
@@ -151,6 +174,7 @@ export function detectarHallazgos(m: ReportMetrics): Hallazgo[] {
       criticidad: crit as Criticidad,
       observacion: `El análisis de los ${fmt(ps.equiposConVuln)} equipo(s) monitoreados identificó ${ps.vulnTotalAprox ? 'más de ' : ''}${fmt(ps.vulnTotal)} debilidades conocidas de software, de las cuales ${fmt(ps.vulnCriticas)} son de nivel crítico y ${fmt(ps.vulnAltas)} de nivel alto. Son fallas ya documentadas por los fabricantes, para las que en general existe una corrección disponible.`,
       impacto: 'Cada falla sin corregir es una puerta abierta conocida. Un atacante no necesita técnicas sofisticadas: le basta con aprovechar una corrección que la organización aún no ha aplicado.',
+      afecta: `${fmt(ps.equiposConVuln)} equipo(s) monitoreados del cliente; concentradas en estaciones con navegadores y utilitarios sin actualizar.`,
       recomendacion: 'Establecer un ciclo formal y periódico de actualizaciones, con ventanas de mantenimiento acordadas con las áreas usuarias y un responsable designado por sistema.',
       accion: 'Definir e implantar un procedimiento mensual de actualizaciones y cerrar las debilidades críticas y altas identificadas.',
       responsable: RESP_TI,
@@ -169,6 +193,7 @@ export function detectarHallazgos(m: ReportMetrics): Hallazgo[] {
       criticidad: ps.hardeningScore < 55 ? 'alta' : 'media',
       observacion: `La configuración de los servidores cumple en promedio el ${ps.hardeningScore} % de las buenas prácticas internacionales de configuración segura (estándar CIS).${peor ? ` El equipo con mayor rezago es "${peor.agent}", con un ${peor.score} %.` : ''}`,
       impacto: 'Una configuración débil facilita que un incidente menor se convierta en uno grave, porque el atacante encuentra menos obstáculos para moverse dentro de la red.',
+      afecta: `Servidores evaluados con el estándar CIS${peor ? ` (mayor rezago: "${peor.agent}")` : ''}.`,
       recomendacion: 'Ejecutar un plan de configuración segura por fases, empezando por los servidores que soportan los servicios más críticos para la operación.',
       accion: 'Elevar el nivel de configuración segura por encima del 80 % en los servidores críticos.',
       responsable: RESP_TI,
@@ -186,6 +211,7 @@ export function detectarHallazgos(m: ReportMetrics): Hallazgo[] {
       criticidad: m.bruteForceIntentos > 500 ? 'alta' : 'media',
       observacion: `Se registraron ${fmt(m.bruteForceIntentos)} intentos de ingreso con credenciales incorrectas hacia los servicios de acceso remoto, provenientes de ${fmt(m.bruteForceOrigenes)} dirección(es) de Internet distintas. Es un patrón de ataque automatizado: se prueban usuarios y contraseñas hasta acertar.`,
       impacto: 'Si alguna contraseña es débil o se ha reutilizado, un tercero podría ingresar a la red con una identidad legítima, sin que ningún control lo distinga de un empleado.',
+      afecta: 'Servicios de acceso remoto y de correo (Microsoft 365) expuestos a Internet.',
       recomendacion: 'Exigir un segundo factor de autenticación (una confirmación adicional en el celular) para todo acceso remoto, y bloquear automáticamente los orígenes reincidentes.',
       accion: 'Habilitar doble factor de autenticación en el 100 % de los accesos remotos y activar el bloqueo automático de orígenes reincidentes.',
       responsable: RESP_TI,
@@ -203,6 +229,7 @@ export function detectarHallazgos(m: ReportMetrics): Hallazgo[] {
       criticidad: m.criticos >= 5 ? 'alta' : 'media',
       observacion: `Durante el periodo se detectaron ${fmt(m.criticos)} evento(s) clasificados en el nivel más alto de severidad, que fueron revisados por el equipo de monitoreo.`,
       impacto: 'Estos eventos concentran el mayor riesgo del periodo. Sin un seguimiento documentado, la organización pierde trazabilidad y capacidad de demostrar su gestión ante auditorías.',
+      afecta: 'Equipos y servicios sobre los que se detectaron los eventos de severidad máxima durante el periodo.',
       recomendacion: 'Documentar cada evento de máxima severidad como un caso formal, con causa raíz identificada y acción correctiva verificada.',
       accion: 'Cerrar con causa raíz y evidencia el 100 % de los eventos de severidad máxima del periodo.',
       responsable: RESP_SOC,
@@ -221,6 +248,7 @@ export function detectarHallazgos(m: ReportMetrics): Hallazgo[] {
       criticidad: m.coberturaPct < 80 ? 'alta' : 'media',
       observacion: `${fmt(fuera)} de ${fmt(m.agentesTotal)} equipos registrados no están reportando al sistema de monitoreo (cobertura efectiva del ${m.coberturaPct} %).`,
       impacto: 'Lo que no se vigila no se detecta. Un incidente en esos equipos podría pasar inadvertido durante días o semanas.',
+      afecta: `${fmt(fuera)} equipo(s) del cliente sin reportar (incluye equipos recién instalados pendientes de su primer enlace y equipos apagados o fuera de línea).`,
       recomendacion: 'Restablecer el monitoreo en los equipos desconectados y establecer una alerta automática cuando un equipo deje de reportar por más de 24 horas.',
       accion: 'Alcanzar y sostener el 100 % de cobertura de monitoreo sobre el inventario aprobado.',
       responsable: RESP_TI,
@@ -238,6 +266,7 @@ export function detectarHallazgos(m: ReportMetrics): Hallazgo[] {
       criticidad: m.gestion.cumplimientoSlaPct < 70 ? 'alta' : 'media',
       observacion: `Solo el ${m.gestion.cumplimientoSlaPct} % de los casos del periodo se atendió dentro del tiempo comprometido. El tiempo promedio hasta la primera atención fue de ${duracionTexto(m.gestion.mttaMinutos)}.`,
       impacto: 'Cada hora adicional de demora amplía el alcance de un incidente y el costo de recuperarse de él.',
+      afecta: 'Proceso de atención de casos del Centro de Operaciones de Seguridad.',
       recomendacion: 'Revisar la disponibilidad del turno de atención y automatizar el escalamiento cuando un caso supere el tiempo comprometido.',
       accion: 'Alcanzar un cumplimiento de tiempos de atención igual o superior al 90 %.',
       responsable: RESP_SOC,
@@ -255,6 +284,7 @@ export function detectarHallazgos(m: ReportMetrics): Hallazgo[] {
       criticidad: (m.gestion.masAntiguoAbiertoDias ?? 0) > 30 ? 'alta' : 'media',
       observacion: `Existen ${fmt(m.gestion.abiertos)} caso(s) abierto(s), el más antiguo con ${m.gestion.masAntiguoAbiertoDias} días sin cierre.`,
       impacto: 'Un caso abierto es un riesgo que sigue vigente. Además distorsiona los indicadores y dificulta priorizar lo verdaderamente urgente.',
+      afecta: 'Casos de seguridad abiertos sin cierre en el periodo.',
       recomendacion: 'Realizar una depuración de casos pendientes y establecer una revisión semanal de vencimientos.',
       accion: 'Depurar el represamiento de casos y no superar 15 días de antigüedad en ningún caso abierto.',
       responsable: RESP_SOC,
@@ -272,6 +302,7 @@ export function detectarHallazgos(m: ReportMetrics): Hallazgo[] {
       criticidad: 'media',
       observacion: `Los eventos de máxima severidad crecieron un ${m.variacion.criticos} % respecto al periodo anterior.`,
       impacto: 'Un crecimiento sostenido suele anticipar un cambio en el interés de los atacantes por la organización o una degradación de los controles vigentes.',
+      afecta: 'Perímetro de red y reglas de detección del SOC.',
       recomendacion: 'Analizar la causa del incremento y ajustar las reglas de detección y los controles perimetrales en consecuencia.',
       accion: 'Ejecutar un análisis de causa del incremento y presentar sus conclusiones en el siguiente comité.',
       responsable: RESP_SEG,
@@ -288,6 +319,7 @@ export function detectarHallazgos(m: ReportMetrics): Hallazgo[] {
     criticidad: 'baja',
     observacion: 'La mayoría de los incidentes de seguridad en organizaciones similares comienza con una acción cotidiana de un colaborador: abrir un correo fraudulento, reutilizar una contraseña o conectar un dispositivo no autorizado.',
     impacto: 'Sin formación continua, el mejor control tecnológico puede ser anulado por una decisión humana de un segundo.',
+    afecta: 'Todo el personal de la organización.',
     recomendacion: 'Ejecutar un programa continuo de concientización, con simulacros periódicos de correo fraudulento y medición de resultados por área.',
     accion: 'Implementar un programa anual de concientización con al menos un simulacro trimestral.',
     responsable: RESP_RRHH,
@@ -303,6 +335,7 @@ export function detectarHallazgos(m: ReportMetrics): Hallazgo[] {
     criticidad: 'baja',
     observacion: 'La organización cuenta con capacidad de detección y respuesta, pero la efectividad real ante un incidente grave solo se comprueba ejercitándola.',
     impacto: 'Sin ensayo previo, un incidente mayor se enfrenta improvisando, lo que multiplica el tiempo de recuperación y la afectación al servicio.',
+    afecta: 'Capacidad de continuidad del negocio de la organización.',
     recomendacion: 'Realizar un ejercicio de simulación con la participación de la dirección, y validar la restauración efectiva de las copias de seguridad.',
     accion: 'Ejecutar un ejercicio de simulación de incidente mayor y una prueba de restauración de respaldos.',
     responsable: RESP_DIR,
@@ -344,7 +377,7 @@ export function detectarFortalezas(m: ReportMetrics): Fortaleza[] {
       detalle: `Se resolvió el ${m.gestion.tasaResolucion} % de los casos abiertos en el periodo${m.gestion.mttrMinutos !== null ? `, con un tiempo promedio de resolución de ${duracionTexto(m.gestion.mttrMinutos)}` : ''}.`,
     });
   }
-  if (m.variacion.criticos !== null && m.variacion.criticos < 0) {
+  if (!esPrimerInforme(m) && m.variacion.criticos !== null && m.variacion.criticos < 0) {
     f.push({
       titulo: 'Tendencia favorable',
       detalle: `Los eventos de máxima severidad se redujeron un ${Math.abs(m.variacion.criticos)} % frente al periodo anterior.`,
@@ -364,27 +397,30 @@ export function detectarFortalezas(m: ReportMetrics): Fortaleza[] {
 // --------------------------------------------------------------------------
 
 function introduccion(m: ReportMetrics, org: string): string {
-  return `El presente documento expone el estado de la seguridad digital de ${org} durante el periodo comprendido ${m.rangoTexto}. Fue elaborado por el Centro de Operaciones de Seguridad y está dirigido a la Dirección y al Comité de Seguridad de la Información, como insumo para la toma de decisiones.
+  return `El presente documento expone el estado de la seguridad digital de ${org} durante el periodo comprendido ${m.rangoTexto}. Fue elaborado por el Centro de Operaciones de Seguridad y está dirigido a la Dirección de ${org}, como insumo para la toma de decisiones.
 
 La organización cuenta con una vigilancia permanente sobre sus servidores y equipos: un sistema especializado recoge de forma continua la actividad de la infraestructura tecnológica, la analiza automáticamente y alerta al equipo de seguridad cuando detecta comportamientos que se apartan de lo normal. Este informe traduce esa operación técnica a términos de gestión: qué ocurrió, qué significa para la organización, qué se hizo al respecto y qué decisiones se requieren.
 
 Las cifras que se presentan provienen directamente de los registros del sistema de monitoreo y son verificables. Todo el documento evita el lenguaje técnico; cuando un término especializado resulta inevitable, se acompaña de su explicación.`;
 }
 
-function objetivos(): string[] {
+function objetivos(primerInforme: boolean): string[] {
   return [
     'Informar a la Dirección, en lenguaje claro y verificable, sobre el estado de la seguridad digital de la organización durante el periodo.',
     'Evidenciar la gestión realizada por el Centro de Operaciones de Seguridad: qué se detectó, qué se atendió y con qué resultado.',
     'Identificar los riesgos vigentes y traducirlos a su posible impacto sobre la operación, la información y la reputación institucional.',
-    'Comparar el desempeño con el periodo anterior para determinar si la organización avanza, se mantiene o retrocede.',
+    primerInforme
+      ? 'Establecer la línea base de seguridad del servicio, contra la cual se medirá la evolución en los próximos informes.'
+      : 'Comparar el desempeño con el periodo anterior para determinar si la organización avanza, se mantiene o retrocede.',
     'Proponer un plan de acción priorizado y una hoja de ruta que orienten la asignación de recursos y esfuerzos.',
   ];
 }
 
 function alcance(m: ReportMetrics, org: string): string {
+  const fuera = Math.max(0, m.agentesTotal - m.agentesActivos);
   const cob = m.agentesTotal > 0
-    ? `El alcance del monitoreo cubre ${fmt(m.agentesTotal)} equipo(s) registrados, de los cuales ${fmt(m.agentesActivos)} reportaron de forma activa durante el periodo (cobertura efectiva del ${m.coberturaPct} %).`
-    : 'El alcance del monitoreo corresponde a los equipos registrados en la plataforma de vigilancia.';
+    ? `El alcance del monitoreo corresponde a los **${fmt(m.agentesTotal)} equipo(s) de ${org}** incorporados a la plataforma de vigilancia (no se incluye la infraestructura propia del Centro de Operaciones de Seguridad). "Registrado" significa que el equipo tiene instalado el agente de monitoreo; "activo" significa que, además, reportó datos durante el periodo. Al cierre de este informe, **${fmt(m.agentesActivos)} de los ${fmt(m.agentesTotal)} equipos estaban activos y reportando** (cobertura del ${m.coberturaPct} %)${fuera > 0 ? `; los ${fmt(fuera)} restantes no reportaban, por corresponder a instalaciones recientes pendientes de su primer enlace o a equipos apagados o fuera de línea` : ''}.`
+    : 'El alcance del monitoreo corresponde a los equipos del cliente registrados en la plataforma de vigilancia.';
   return `${cob} La vigilancia comprende la actividad de los sistemas operativos, los accesos de usuarios, los servicios expuestos a Internet, el estado de actualización de los programas instalados y la configuración de seguridad de los equipos.
 
 Este informe se basa exclusivamente en la información recogida por la plataforma de monitoreo de ${org} en el periodo indicado. Los eventos correspondientes a la operación normal del negocio y los avisos identificados previamente como falsas alarmas se excluyen de los conteos de incidentes, con el fin de no distorsionar el análisis.`;
@@ -439,9 +475,10 @@ function analisisNarrativa(m: ReportMetrics): string {
   const b: string[] = [];
 
   // Comparativo
-  if (m.anterior && m.anterior.totalEventos === 0) {
+  const inicioTxt = servicioInicioTexto();
+  if (esPrimerInforme(m)) {
     b.push(
-      `**Comparación con el periodo anterior.** El intervalo equivalente anterior (${m.anterior.rangoTexto}) no registra información en la plataforma de vigilancia, por lo que este periodo constituye la **línea base** de medición. A partir del próximo informe será posible evaluar la evolución de los indicadores en el tiempo.`
+      `**Primer informe del servicio — línea base.** El servicio de monitoreo${inicioTxt ? ` inició el ${inicioTxt}` : ' inició al comienzo de este periodo'}, por lo que **no existe un periodo anterior con el cual comparar**. Este documento constituye la **línea base** de seguridad: las cifras aquí presentadas son el punto de referencia contra el cual se medirá la evolución en los próximos informes. Por esa razón, este informe no incluye análisis comparativo ni de tendencia.`
     );
   } else if (m.anterior) {
     const volTxt = variacionTexto('el volumen de actividad analizada', m.totalEventos, m.anterior.totalEventos, m.variacion.totalEventos);
@@ -499,8 +536,9 @@ function analisisNarrativa(m: ReportMetrics): string {
 
   // Cobertura
   if (m.agentesTotal > 0 && m.coberturaPct < 100) {
+    const fuera = m.agentesTotal - m.agentesActivos;
     b.push(
-      `**Puntos ciegos.** ${fmt(m.agentesTotal - m.agentesActivos)} equipo(s) no reportaron al sistema de vigilancia durante el periodo. Sobre ellos, la organización no tiene visibilidad: un incidente allí no generaría alerta alguna. Restablecer esa cobertura es una acción de bajo costo y alto retorno.`
+      `**Puntos ciegos.** Al cierre del periodo, ${fmt(fuera)} de los ${fmt(m.agentesTotal)} equipos del cliente no reportaban al sistema de vigilancia (cobertura del ${m.coberturaPct} %). Una parte corresponde a **equipos recién instalados**, en proceso de completar su primer enlace con la plataforma, y el resto a **equipos apagados o fuera de línea** durante la ventana. Mientras un equipo no reporta, un incidente en él no generaría alerta; por eso la cobertura se vigila de forma continua y se busca llevarla y sostenerla cerca del 100 %. Es una acción de bajo costo y alto retorno.`
     );
   }
 
@@ -579,7 +617,7 @@ export function analizar(m: ReportMetrics, org = 'la organización'): Analisis {
     hallazgos,
     fortalezas: detectarFortalezas(m),
     introduccion: introduccion(m, org),
-    objetivos: objetivos(),
+    objetivos: objetivos(esPrimerInforme(m)),
     alcance: alcance(m, org),
     resultados: resultados(m),
     analisis: analisisNarrativa(m),

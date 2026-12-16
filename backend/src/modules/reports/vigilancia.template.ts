@@ -58,8 +58,9 @@ export function seccionVigilancia(v: Vigilancia | undefined, modo: 'exec' | 'tec
 
   // 3. Mapa de ataques
   out.push(h3(3, 'Mapa de ataques (origen de las amenazas)'));
+  out.push(p('Esta vista muestra <b>desde qué países llega la actividad hostil</b> contra los servicios que la empresa publica en Internet. No significa que esos ataques hayan tenido éxito: son intentos de exploración y acceso que el <b>firewall contiene</b>, y los confirmados maliciosos se <b>bloquean de forma automática</b>. Para la Dirección, dimensiona la <b>presión externa constante</b> a la que está expuesta la organización y justifica medidas como el geobloqueo de regiones sin relación con el negocio.'));
   out.push(p(v.ataques.length
-    ? `Los ataques contra el perímetro provienen principalmente de los orígenes listados. Todos fueron <b>contenidos por el firewall</b> y los confirmados maliciosos quedan bloqueados automáticamente. Sirve para dimensionar la presión externa y ajustar geobloqueos.`
+    ? `En el periodo, los principales orígenes de ataque contra el perímetro fueron los siguientes:`
     : 'No se registraron orígenes de ataque externos relevantes en el periodo.'));
   out.push(tabla(['País', 'Eventos', 'IP (ejemplo)', 'Clasificación'],
     top(v.ataques, 4).map((a) => [esc(a.pais), a.count.toLocaleString('es-CO'), esc(a.ip), esc(a.clasif)]),
@@ -67,8 +68,9 @@ export function seccionVigilancia(v: Vigilancia | undefined, modo: 'exec' | 'tec
 
   // 4. XDR
   out.push(h3(4, 'Correlación cross-dominio (XDR)'));
+  out.push(p('<b>¿Qué es XDR?</b> Es la capacidad de <b>unir en un solo caso</b> señales que llegan por distintos frentes —firewall, equipos (endpoints), identidad y nube— cuando apuntan a una misma amenaza. En lugar de revisar cientos de alertas sueltas, el analista ve el panorama completo de un ataque: por dónde entró, qué tocó y hasta dónde llegó. Reduce el ruido, acelera la investigación y evita que una amenaza pase inadvertida por verse “a pedazos”.'));
   out.push(p(v.xdr.total
-    ? `El motor XDR agrupó la actividad de alto nivel en <b>${v.xdr.total} conjuntos correlacionados</b> (una misma amenaza vista por firewall, endpoint e identidad se une en un solo caso). Abajo, los de mayor severidad.`
+    ? `En el periodo, el motor XDR agrupó la actividad de alto nivel en <b>${v.xdr.total} conjuntos correlacionados</b> (investigaciones). Abajo, los de mayor severidad, con el número de alertas y entidades (equipos, usuarios o direcciones) que cada uno reúne.`
     : 'No se formaron conjuntos correlacionados de alto nivel en la ventana analizada.'));
   out.push(tabla(['Nivel máx.', 'Alertas', 'Reglas', 'Entidades', 'Regla principal'],
     top(v.xdr.items, 3).map((x) => [String(x.maxLevel), String(x.alertas), String(x.reglas), String(x.entidades), esc(x.topRegla).slice(0, tech ? 80 : 45)]),

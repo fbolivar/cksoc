@@ -12,7 +12,7 @@ import { getIndexerClient } from '../../wazuh/wazuh.client';
 import { env } from '../../../config/env';
 import { query } from '../../../config/db';
 import { geolocate, isPublicIP } from '../../geo/geoip.service';
-import { getAgentsSummary, socInfraMustNot, isSocInfra } from '../../wazuh/agents.service';
+import { getClientAgentsSummary, socInfraMustNot, isSocInfra } from '../../wazuh/agents.service';
 import { getVulnerabilities } from '../../vulnerabilities/vuln.service';
 import { getSca } from '../../sca/sca.service';
 import { getCompliance } from '../../compliance/compliance.service';
@@ -568,8 +568,8 @@ export async function collectMetrics(entrada: Periodo | string): Promise<ReportM
   ).catch(() => []);
   const ipsBloqueadas = blockedRows.map((b) => ({ ip: b.ip, motivo: b.motivo, fecha: b.created_at }));
 
-  // Cobertura de monitoreo (estado actual)
-  const agents = await getAgentsSummary().catch(
+  // Cobertura de monitoreo (estado actual) — SOLO equipos del cliente (excluye la infra del SOC)
+  const agents = await getClientAgentsSummary().catch(
     () => ({ active: 0, total: 0, disconnected: 0, neverConnected: 0, pending: 0 })
   );
   const coberturaPct = agents.total ? Math.round((agents.active / agents.total) * 100) : 0;

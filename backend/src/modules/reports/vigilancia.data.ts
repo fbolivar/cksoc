@@ -7,6 +7,7 @@
 import { query } from '../../config/db';
 import { env } from '../../config/env';
 import { getIndexerClient } from '../wazuh/wazuh.client';
+import { geolocate, isPublicIP } from '../geo/geoip.service';
 import { getCompliance } from '../compliance/compliance.service';
 import { getPosture } from '../email-posture/email-posture.service';
 import { getGroups } from '../xdr/xdr.service';
@@ -42,6 +43,16 @@ const FW_LABEL: Record<string, string> = {
 // Marcos que aplican al cliente, en orden (PCI/HIPAA se omiten: no aplican).
 const FW_ORDEN = ['ley1581', 'iso27001', 'gdpr', 'nist', 'tsc'];
 const MFA_ERRORS = ['500121', '500071', '500571', '50076', '50074'];
+
+// Marcas/dominios a EXCLUIR del informe (p. ej. marca legada que no corresponde
+// al cliente actual). Coincide por subcadena sobre el dominio normalizado.
+const REDACT_BRANDS = (process.env.REPORT_REDACT_DOMAINS || 'col-law.com,col-law.co,collaw')
+  .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+function esRedactado(valor: string | undefined | null): boolean {
+  if (!REDACT_BRANDS.length) return false;
+  const d = String(valor ?? '').toLowerCase();
+  return REDACT_BRANDS.some((b) => d.includes(b));
+}
 
 async function esCount(body: unknown): Promise<number> {
   try {
@@ -86,14 +97,45 @@ export async function collectVigilancia(hours = 720): Promise<Vigilancia> {
     o365.ipsPublicas = agg.aggregations?.ip?.value ?? 0;
   } catch { /* o365 opcional */ }
 
-  // ── 3. Mapa de ataques ──
+  // ── 3. Mapa de ataques ── (ventana = todo el periodo del informe, no solo 60 h)
   let ataques: AtaqueItem[] = [];
   try {
-    const origenes = await getAttackGeo(60).catch(() => [] as any[]);
+    const origenes = await getAttackGeo(hours).catch(() => [] as any[]);
     ataques = (origenes as any[]).filter((o) => o && o.threat)
       .sort((a, b) => (b.count || 0) - (a.count || 0)).slice(0, 8)
       .map((o) => ({ pais: o.country || '—', count: o.count || 0, ip: (o.ips && o.ips[0]) || '—', clasif: o.clasificacion || 'desconocido' }));
   } catch { /* attacks opcional */ }
+  // Respaldo: si el servicio de ataques no devuelve orígenes, se derivan directamente
+  // del indexer (IPs públicas de origen geolocalizadas), igual que en "Resultados".
+  if (ataques.length === 0) {
+    try {
+      const agg = await esAgg({
+        size: 0,
+        query: { bool: { filter: [{ range: { timestamp: { gte, lte: 'now' } } }, { range: { 'rule.level': { gte: 7 } } }] } },
+        aggs: {
+          srcip: { terms: { field: 'data.srcip', size: 300 } },
+          remip: { terms: { field: 'data.remip', size: 300 } },
+        },
+      });
+      const buckets = [
+        ...(agg.aggregations?.srcip?.buckets ?? []),
+        ...(agg.aggregations?.remip?.buckets ?? []),
+      ] as { key: string; doc_count: number }[];
+      const porPais = new Map<string, { count: number; ip: string }>();
+      for (const b of buckets) {
+        if (!isPublicIP(b.key)) continue;
+        const g = geolocate(b.key);
+        if (!g) continue;
+        const cur = porPais.get(g.country) ?? { count: 0, ip: b.key };
+        cur.count += b.doc_count;
+        porPais.set(g.country, cur);
+      }
+      ataques = [...porPais.entries()]
+        .map(([pais, v]) => ({ pais, count: v.count, ip: v.ip, clasif: 'origen externo' }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 8);
+    } catch { /* respaldo opcional */ }
+  }
 
   // ── 4. XDR (correlación cross-dominio) ──
   let xdr = { total: 0, items: [] as XdrItem[] };
@@ -168,6 +210,20 @@ export async function collectVigilancia(hours = 720): Promise<Vigilancia> {
       agentList: ov.copilot.agents.slice(0, 6).map((a) => ({ label: a.label, interactions: a.interactions })),
     };
   } catch { /* aisec opcional */ }
+
+  // ── Redacción: excluir del informe la marca/dominio legado (no corresponde al cliente) ──
+  if (REDACT_BRANDS.length) {
+    const credItems = cred.items.filter((c) => !esRedactado(c.cuenta.split('@')[1]));
+    cred = { total: credItems.length, items: credItems };
+
+    const drpItems = drp.items.filter((d) => !esRedactado(d.dominio) && !esRedactado(d.detalle));
+    drp = { total: drpItems.length, conMx: drpItems.filter((d) => d.mx).length, items: drpItems };
+
+    postura = postura.filter((d) => !esRedactado(d.domain));
+
+    const asmItems = asm.items.filter((a) => !esRedactado(a.objetivo) && !esRedactado(a.detalle));
+    asm = { total: asmItems.length, criticos: asmItems.filter((a) => a.sev === 'critica' || a.sev === 'alta').length, items: asmItems };
+  }
 
   return { cred, asm, drp, postura, cumplimiento, ataques, xdr, o365, aisec };
 }
