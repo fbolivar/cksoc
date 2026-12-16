@@ -1,7 +1,7 @@
 /**
  * Remediación (winget + apt vía Velociraptor): actualiza endpoints Windows/Linux
  * desde la GUI. Guardrails visibles: escaneo dry-run (sólo lectura), aplicación
- * restringida a equipos piloto, confirmación explícita y auditoría. Sólo admin.
+ * con confirmación explícita y auditoría. Sólo admin.
  * Windows: actualiza apps winget seleccionadas. Linux: aplica SOLO parches de
  * seguridad (nunca reinicia) y permite activar la automatización (unattended-upgrades).
  */
@@ -110,7 +110,7 @@ export default function Remediacion() {
     if (!canApply || !scannedHost || checked.size === 0) return;
     const ids = [...checked];
     const ok = window.confirm(
-      `Vas a ACTUALIZAR ${ids.length} aplicación(es) en el equipo piloto ${scannedHost}:\n\n${ids.join('\n')}` +
+      `Vas a ACTUALIZAR ${ids.length} aplicación(es) en el equipo ${scannedHost}:\n\n${ids.join('\n')}` +
       `\n\nSe instalará en modo silencioso como SYSTEM. Algunas apps pueden cerrarse/reiniciarse. ¿Continuar?`
     );
     if (!ok) return;
@@ -184,14 +184,14 @@ export default function Remediacion() {
         </h1>
         <p className="text-sm text-muted-foreground">
           Actualiza endpoints Windows (winget) y Linux (apt, solo-seguridad) vía Velociraptor. El escaneo
-          es de sólo lectura; la aplicación queda auditada y restringida a los equipos piloto.
+          es de sólo lectura; la aplicación queda auditada y requiere confirmación explícita.
         </p>
       </header>
 
       <div className="flex items-start gap-3 rounded-xl border border-amber-300/60 bg-amber-50 p-4 text-sm dark:border-amber-500/30 dark:bg-amber-500/10">
         <FlaskConical className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
         <div className="space-y-0.5">
-          <p className="font-semibold text-amber-800 dark:text-amber-300">{allowAll ? 'Aplicación habilitada' : 'Modo piloto'}</p>
+          <p className="font-semibold text-amber-800 dark:text-amber-300">{allowAll ? 'Aplicación habilitada' : 'Aplicación restringida'}</p>
           <p className="text-amber-700/90 dark:text-amber-200/80">
             El <b>escaneo (dry-run)</b> funciona en cualquier equipo en línea, sin instalar nada.{' '}
             {allowAll
@@ -213,10 +213,10 @@ export default function Remediacion() {
                 disabled={loadingHosts || scanning}
                 className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
               >
-                {!hosts?.length && <option value="">Sin equipos</option>}
-                {hosts?.map((h) => (
-                  <option key={h.host} value={h.host} disabled={!h.online}>
-                    {h.host} · {h.platform === 'linux' ? 'Linux' : 'Windows'}{h.isPilot ? ' · PILOTO' : ''} — {h.online ? 'en línea' : `desconectado${h.lastSeenH != null ? ` (${h.lastSeenH} h)` : ''}`}
+                {!hosts?.some((h) => h.online) && <option value="">Sin equipos activos</option>}
+                {hosts?.filter((h) => h.online).map((h) => (
+                  <option key={h.host} value={h.host}>
+                    {h.host} · {h.platform === 'linux' ? 'Linux' : 'Windows'} — en línea
                   </option>
                 ))}
               </select>
@@ -235,7 +235,7 @@ export default function Remediacion() {
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
               {selectedHost.platform === 'linux' ? <Terminal className="h-3.5 w-3.5" /> : <MonitorSmartphone className="h-3.5 w-3.5" />}
               {selectedHost.os || selectedHost.platform} · {selectedHost.online ? 'agente en línea' : 'agente desconectado'}
-              {selectedHost.isPilot ? ' · piloto (aplicación habilitada)' : ' · sólo lectura (no piloto)'}
+              {selectedHost.isPilot ? ' · aplicación habilitada' : ' · sólo lectura'}
             </p>
           )}
           {scanning && (
@@ -278,7 +278,7 @@ export default function Remediacion() {
             )}
             {!canApply && packages.length > 0 && (
               <p className="flex items-center gap-2 rounded-lg bg-secondary px-3 py-2 text-xs text-muted-foreground">
-                <ShieldCheck className="h-4 w-4" /> Este equipo no es piloto: se muestran las actualizaciones pero la aplicación está deshabilitada.
+                <ShieldCheck className="h-4 w-4" /> Este equipo es de sólo lectura: se muestran las actualizaciones pero la aplicación está deshabilitada.
               </p>
             )}
 
