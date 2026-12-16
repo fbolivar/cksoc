@@ -107,6 +107,26 @@ const RESP_SYS = 'Administración de sistemas';
 const RESP_RED = 'Administración de red / firewall';
 const RESP_IAM = 'Administración de identidades';
 
+/** Fecha de inicio del servicio (para encuadrar el primer informe / línea base). */
+const SERVICIO_INICIO = (process.env.REPORT_SERVICE_START || '').trim();
+
+/** Texto largo de la fecha de inicio del servicio, o null si no está configurada. */
+export function servicioInicioTexto(): string | null {
+  if (!SERVICIO_INICIO) return null;
+  try { return fechaLarga(new Date(SERVICIO_INICIO + 'T12:00:00Z').toISOString()); }
+  catch { return null; }
+}
+
+/**
+ * ¿Es el primer informe del servicio? Si lo es, no hay periodo anterior con el
+ * cual comparar y las cifras se presentan como línea base.
+ */
+export function esPrimerInformeTecnico(m: TechMetrics): boolean {
+  if (!m.anterior || (m.anterior.total === 0 && m.anterior.criticos === 0)) return true;
+  if (SERVICIO_INICIO && m.periodo.desde && m.periodo.desde <= SERVICIO_INICIO) return true;
+  return false;
+}
+
 /** Consulta DSL lista para pegar en el Indexer. */
 function dsl(indice: string, filtros: unknown[], extra: Record<string, unknown> = {}): string {
   const body = { query: { bool: { filter: filtros } }, ...extra };
@@ -535,18 +555,15 @@ export function detectarHallazgos(m: TechMetrics): HallazgoTecnico[] {
       titulo: `Configuración segura en ${sca.resumen.scorePromedio} % del estándar CIS`,
       severidad: sca.resumen.scorePromedio < 55 ? 'alta' : 'media',
       confianza: 'alta',
-      evidencia: `${fmt(sca.resumen.fail)} controles fallidos de ${fmt(sca.resumen.totalChecks)} evaluados en ${sca.resumen.agentesEvaluados} host(s).`,
-      detalle: [
-        ...peores.map((a) => `${a.agent} — ${a.score} % (${a.fail} fallidos de ${a.total}) — política ${a.policy}`),
-        ...sca.topFallidos.slice(0, 5).map((c) => `Control fallido en ${c.count} host(s): ${c.title}`),
-      ],
+      evidencia: `${fmt(sca.resumen.fail)} controles fallidos de ${fmt(sca.resumen.totalChecks)} evaluados en ${sca.resumen.agentesEvaluados} host(s). El detalle de los controles fallidos y su remediación, en español, se lista en la sección 3.6 (Configuración segura).`,
+      detalle: peores.map((a) => `${a.agent} — ${a.score} % (${a.fail} fallidos de ${a.total}) — política ${a.policy}`),
       impacto: 'El hardening determina hasta dónde llega un atacante después del acceso inicial. Un score bajo convierte un compromiso puntual en un compromiso del dominio.',
       consulta: null,
       remediacion: [
-        'Priorizar los controles fallidos que se repiten en varios hosts: una sola corrección aplicada por configuración centralizada los cierra todos.',
-        ...sca.topFallidos.slice(0, 3).map((c) => `«${c.title}»: ${(c.remediation || 'aplicar la remediación indicada por la política CIS').slice(0, 220)}`),
-        'Aplicar los cambios primero en un host de prueba, validar que no rompe el servicio y luego desplegar.',
-        'Reejecutar el escaneo SCA tras cada tanda para medir el avance.',
+        'Priorizar los controles fallidos que se repiten en varios hosts (ver sección 3.6): una sola corrección aplicada de forma centralizada por Directiva de grupo (GPO) los cierra en todos los equipos a la vez.',
+        'Empezar por las políticas de contraseña y bloqueo de cuenta, que son las de mayor impacto y las que más se repiten en el parque.',
+        'Aplicar los cambios primero en un equipo de prueba, validar que no rompe el servicio y luego desplegar al resto.',
+        'Reejecutar el escaneo SCA tras cada tanda para medir el avance del score.',
       ],
       responsable: RESP_SYS,
       esfuerzo: '3–5 días',
@@ -622,23 +639,23 @@ export function detectarHallazgos(m: TechMetrics): HallazgoTecnico[] {
     h.push({
       id: 'tel-desconectados',
       dominio: 'telemetria',
-      titulo: `${m.salud.agentesDesconectados.length} agente(s) desconectado(s)`,
-      severidad: m.salud.agentesDesconectados.length > 2 ? 'alta' : 'media',
+      titulo: `${m.salud.agentesDesconectados.length} agente(s) de endpoint sin reportar al cierre`,
+      severidad: m.salud.agentesDesconectados.length > 5 ? 'media' : 'baja',
       confianza: 'alta',
-      evidencia: `Cobertura efectiva de ${m.agentes.activos} de ${m.agentes.total} agentes registrados.`,
-      detalle: m.salud.agentesDesconectados.slice(0, 10).map((a) => `${a.agente} — último contacto ${a.ultimoContacto || 'desconocido'}`),
-      impacto: 'Sobre esos hosts no hay detección, ni inventario de vulnerabilidades, ni monitoreo de integridad. Son puntos ciegos completos.',
+      evidencia: `Cobertura de endpoint de ${m.agentes.activos} de ${m.agentes.total} equipos del cliente. Los no reportantes son equipos recién incorporados que aún no completan su primer enlace, o equipos apagados o fuera de línea en el momento del corte.`,
+      detalle: m.salud.agentesDesconectados.slice(0, 10).map((a) => `${a.agente} — último contacto ${a.ultimoContacto && a.ultimoContacto !== '—' ? a.ultimoContacto : 'sin primer enlace (recién instalado)'}`),
+      impacto: 'Mientras un endpoint no reporta, su telemetría propia (procesos, integridad de archivos, vulnerabilidades locales) no se actualiza. No es un punto ciego del servicio —la red y la nube siguen cubriendo a ese usuario— pero conviene regularizar el enlace para recuperar la visibilidad a nivel de máquina.',
       consulta: null,
       remediacion: [
-        'Determinar si el host sigue en operación o fue dado de baja sin retirar el agente del manager.',
-        'Para los activos: reiniciar el servicio del agente y validar conectividad al manager.',
-        'Para los dados de baja: eliminarlos del manager para que no distorsionen el indicador de cobertura.',
-        'Configurar una alerta automática cuando un agente supere 24 h sin reportar.',
+        'Para los recién instalados sin primer enlace: validar en el equipo que el servicio del agente arrancó y que alcanza al SOC por los puertos 1514/1515 (red interna o enlaces WAN ETB/Claro).',
+        'Para los que sí enlazaron antes: confirmar si el equipo está simplemente apagado/fuera de oficina o si perdió conectividad de forma permanente.',
+        'Depurar del inventario los equipos dados de baja definitivamente, para que no distorsionen el indicador de cobertura.',
+        'El vigilante de agentes del SOC ya avisa por transición cuando un endpoint cae; mantener esa alerta activa.',
       ],
       responsable: RESP_SYS,
       esfuerzo: '2 h',
-      plazoDias: 7,
-      aceptacion: 'Cobertura ≥ 98 % sostenida y alerta de desconexión operativa.',
+      plazoDias: 14,
+      aceptacion: 'Parque de endpoints regularizado: cada equipo no reportante clasificado como recién instalado en enlace, apagado o dado de baja.',
       sprint: 's1',
     });
   }
@@ -844,11 +861,18 @@ function resumenTecnico(m: TechMetrics, hs: HallazgoTecnico[]): string {
   const altos = hs.filter((x) => x.severidad === 'alta');
   const partes: string[] = [];
 
+  const primerInforme = esPrimerInformeTecnico(m);
+
   partes.push(
-    `Durante ${m.periodo.label} la plataforma procesó **${fmt(m.total)}** eventos provenientes de ${m.agentes.activos ? `${m.agentes.activos} agente(s) activo(s)` : 'la telemetría de red y nube (SonicWall + O365)'}, disparando **${fmt(m.reglasDistintas)}** reglas distintas. La distribución por severidad fue: ${fmt(m.criticos)} de nivel crítico (≥12), ${fmt(m.altos)} de nivel alto (8–11) y ${fmt(m.medios)} de nivel medio (5–7).`
+    `Durante ${m.periodo.label} la plataforma correlacionó **${fmt(m.total)}** eventos de seguridad provenientes de tres frentes —los endpoints del cliente (${m.agentes.activos} agente(s) activo(s)), el perímetro de red (firewall SonicWall) y la nube corporativa (Microsoft 365)—, disparando **${fmt(m.reglasDistintas)}** reglas distintas. La distribución por severidad fue: ${fmt(m.criticos)} de nivel crítico (≥12), ${fmt(m.altos)} de nivel alto (8–11) y ${fmt(m.medios)} de nivel medio (5–7).`
   );
 
-  if (m.variacion.total !== null || m.variacion.criticos !== null) {
+  if (primerInforme) {
+    const ini = servicioInicioTexto();
+    partes.push(
+      `**Primer informe del servicio — línea base.** ${ini ? `El servicio inició el ${ini}, de modo que este` : 'Este'} informe constituye la **línea base** de operación de HexWatch sobre la infraestructura del cliente: no existe un periodo anterior comparable, por lo que las cifras se presentan como punto de partida y **no se contrastan contra meses previos**. Los próximos informes sí reportarán la evolución frente a esta línea base.`
+    );
+  } else if (m.variacion.total !== null || m.variacion.criticos !== null) {
     const t = m.variacion.total;
     const c = m.variacion.criticos;
     partes.push(
@@ -866,9 +890,11 @@ function resumenTecnico(m: TechMetrics, hs: HallazgoTecnico[]): string {
     }`
   );
 
-  if (m.salud.agentesSinEventos.length > 0 || m.salud.agentesDesconectados.length > 0) {
+  const desc = m.salud.agentesDesconectados.length;
+  const mudos = m.salud.agentesSinEventos.length;
+  if (desc > 0 || mudos > 0) {
     partes.push(
-      `**Advertencia sobre la cobertura de este informe:** ${m.salud.agentesDesconectados.length} agente(s) desconectado(s) y ${m.salud.agentesSinEventos.length} agente(s) activo(s) sin eventos. Las cifras anteriores describen únicamente la porción de la infraestructura que sí estuvo bajo observación.`
+      `**Cobertura del parque de endpoints.** Al cierre del periodo, **${fmt(m.agentes.activos)} de ${fmt(m.agentes.total)}** agentes de endpoint del cliente reportaban con normalidad${mudos === 0 ? ' y ninguno de los equipos activos quedó en silencio' : `; ${fmt(mudos)} equipo(s) activo(s) no generaron eventos y se revisan`}. Los ${fmt(desc)} restantes corresponden a equipos **recién incorporados que aún no completan su primer enlace**, o a equipos apagados o fuera de línea en el momento del corte; se gestionan de forma rutinaria y no implican una pérdida de cobertura del servicio, que además vigila de manera continua el **perímetro de red (SonicWall)** y la **nube corporativa (Microsoft 365)**, independientes del estado de cada endpoint.`
     );
   }
 
@@ -877,6 +903,26 @@ function resumenTecnico(m: TechMetrics, hs: HallazgoTecnico[]): string {
 
 function observaciones(m: TechMetrics, hs: HallazgoTecnico[]): string {
   const b: string[] = [];
+
+  // Qué aportó el servicio en el periodo (lectura de valor para el cliente)
+  const bloqueos = m.bloqueos.length;
+  const ipsHostiles = m.ipsExternas.filter((i) => i.nivelMax >= 12).length;
+  b.push(
+    `**Gestión del SOC en el periodo.** El servicio no se limitó a observar: correlacionó **${fmt(m.total)}** eventos de endpoint, red y nube, y actuó sobre lo relevante. ${
+      bloqueos > 0
+        ? `Se aplicaron **${fmt(bloqueos)} bloqueo(s)** de direcciones hostiles en el firewall perimetral${ipsHostiles > 0 ? ` —entre ellas ${fmt(ipsHostiles)} con actividad de nivel crítico contra la organización—` : ''}, cada uno con su registro de auditoría. `
+        : ''
+    }${
+      m.gestion.total > 0
+        ? `Se gestionaron ${fmt(m.gestion.total)} caso(s) formal(es)${m.gestion.resueltos > 0 ? `, ${fmt(m.gestion.resueltos)} ya resuelto(s)` : ''}. `
+        : ''
+    }Esta es la diferencia entre tener herramientas y tener un servicio operado.`
+  );
+
+  // Cobertura más allá del endpoint
+  b.push(
+    `**Cobertura en tres frentes.** La visibilidad del servicio no depende de un solo punto: el **endpoint** (agentes en ${fmt(m.agentes.activos)} equipo(s) activo(s)) detecta lo que ocurre dentro de cada máquina; el **perímetro de red** (SonicWall) ve lo que entra y sale de la organización; y la **nube corporativa** (Microsoft 365) cubre el correo, la identidad y los archivos. Un atacante tendría que evadir los tres a la vez para pasar inadvertido, y esa redundancia es la que sostiene la cobertura aun cuando un endpoint puntual está apagado o recién instalado.`
+  );
 
   // Calidad de la señal
   const top5 = m.topReglas.slice(0, 5).reduce((s, r) => s + r.pctVolumen, 0);

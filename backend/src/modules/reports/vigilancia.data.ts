@@ -25,7 +25,7 @@ export interface O365Stats { logins: number; fallidos: number; mfaFail: number; 
 
 export interface Vigilancia {
   cred: { total: number; items: CredItem[] };
-  asm: { total: number; criticos: number; items: AsmItem[] };
+  asm: { total: number; criticos: number; dominios: number; activos: number; items: AsmItem[] };
   drp: { total: number; conMx: number; items: DrpItem[] };
   postura: PosturaDom[];
   cumplimiento: FwItem[];
@@ -150,14 +150,17 @@ export async function collectVigilancia(hours = 720): Promise<Vigilancia> {
   } catch { /* xdr opcional */ }
 
   // ── 5. Superficie externa (ASM) ──
-  let asm = { total: 0, criticos: 0, items: [] as AsmItem[] };
+  let asm = { total: 0, criticos: 0, dominios: 0, activos: 0, items: [] as AsmItem[] };
   try {
     const rows = await query<{ severidad: string; tipo: string; host: string; ip: string; puerto: number; domain: string; detalle: string }>(
       `SELECT severidad, tipo, coalesce(host,'') AS host, coalesce(ip,'') AS ip, coalesce(puerto,0) AS puerto, coalesce(domain,'') AS domain, coalesce(detalle,'') AS detalle
          FROM asm_findings WHERE estado='open' ORDER BY CASE severidad WHEN 'critica' THEN 1 WHEN 'alta' THEN 2 WHEN 'media' THEN 3 ELSE 4 END LIMIT 10`);
     const c = await query<{ n: number; crit: number }>(`SELECT count(*)::int AS n, count(*) FILTER (WHERE severidad IN ('critica','alta'))::int AS crit FROM asm_findings WHERE estado='open'`);
+    const dom = await query<{ n: number }>(`SELECT count(*)::int AS n FROM asm_domains WHERE habilitado IS NOT false`).catch(() => [{ n: 0 }]);
+    const act = await query<{ n: number }>(`SELECT count(DISTINCT coalesce(host,ip))::int AS n FROM asm_assets`).catch(() => [{ n: 0 }]);
     asm = {
       total: c[0]?.n ?? rows.length, criticos: c[0]?.crit ?? 0,
+      dominios: dom[0]?.n ?? 0, activos: act[0]?.n ?? 0,
       items: rows.map((r) => ({ sev: r.severidad, objetivo: `${r.host || r.domain || r.ip}${r.puerto ? ':' + r.puerto : ''}`, detalle: r.detalle || r.tipo })),
     };
   } catch { /* asm opcional */ }
@@ -222,7 +225,7 @@ export async function collectVigilancia(hours = 720): Promise<Vigilancia> {
     postura = postura.filter((d) => !esRedactado(d.domain));
 
     const asmItems = asm.items.filter((a) => !esRedactado(a.objetivo) && !esRedactado(a.detalle));
-    asm = { total: asmItems.length, criticos: asmItems.filter((a) => a.sev === 'critica' || a.sev === 'alta').length, items: asmItems };
+    asm = { total: asmItems.length, criticos: asmItems.filter((a) => a.sev === 'critica' || a.sev === 'alta').length, dominios: asm.dominios, activos: asm.activos, items: asmItems };
   }
 
   return { cred, asm, drp, postura, cumplimiento, ataques, xdr, o365, aisec };

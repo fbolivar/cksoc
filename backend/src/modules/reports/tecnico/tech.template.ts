@@ -100,6 +100,78 @@ function h3(t: string): string {
 function nota(t: string): string {
   return `<p style="font-size:9px;color:${C.suave};margin:3px 0 11px;font-style:italic">${esc(t)}</p>`;
 }
+/**
+ * Traduce al español los títulos de controles CIS (vienen en inglés desde Wazuh).
+ * Las políticas CIS de Windows son formulaicas; se traduce el envoltorio y los
+ * nombres de política más frecuentes. Si no hay traducción específica, al menos
+ * se traduce el patrón "Ensure ... is set to ...".
+ */
+const CIS_NOMBRES: [RegExp, string][] = [
+  [/Enforce password history/i, 'Historial de contraseñas (impedir reutilización)'],
+  [/Minimum password age/i, 'Antigüedad mínima de la contraseña'],
+  [/Maximum password age/i, 'Antigüedad máxima de la contraseña'],
+  [/Minimum password length/i, 'Longitud mínima de la contraseña'],
+  [/Password must meet complexity requirements/i, 'La contraseña debe cumplir requisitos de complejidad'],
+  [/Account lockout duration/i, 'Duración del bloqueo de cuenta'],
+  [/Account lockout threshold/i, 'Umbral de bloqueo de cuenta (intentos fallidos)'],
+  [/Reset account lockout counter/i, 'Reinicio del contador de bloqueo de cuenta'],
+  [/Audit Credential Validation/i, 'Auditoría de validación de credenciales'],
+  [/Audit User Account Management/i, 'Auditoría de gestión de cuentas de usuario'],
+  [/Audit Security Group Management/i, 'Auditoría de gestión de grupos de seguridad'],
+  [/Audit Logon\b/i, 'Auditoría de inicios de sesión'],
+  [/Audit Logoff/i, 'Auditoría de cierres de sesión'],
+  [/Audit Special Logon/i, 'Auditoría de inicios de sesión especiales'],
+  [/Audit Process Creation/i, 'Auditoría de creación de procesos'],
+  [/Message text for users attempting to log on/i, 'Texto de aviso legal en el inicio de sesión'],
+  [/Message title for users attempting to log on/i, 'Título del aviso legal en el inicio de sesión'],
+  [/Interactive logon/i, 'Inicio de sesión interactivo'],
+  [/Do not allow anonymous enumeration/i, 'No permitir enumeración anónima'],
+  [/Remote Desktop/i, 'Escritorio remoto (RDP)'],
+  [/Windows Firewall/i, 'Firewall de Windows'],
+  [/LAN Manager authentication level/i, 'Nivel de autenticación LAN Manager'],
+];
+function traduceControlCis(title: string): string {
+  const t = (title || '').trim();
+  // Valor objetivo entre comillas finales: "... is set to '24 or more...'"
+  const mSet = t.match(/^Ensure\s+'(.+?)'\s+is set to\s+'(.+?)'\.?$/i);
+  if (mSet) {
+    const nombre = CIS_NOMBRES.find(([re]) => re.test(mSet[1]))?.[1] ?? mSet[1];
+    return `Asegurar que «${nombre}» esté configurado en «${traduceValorCis(mSet[2])}»`;
+  }
+  const mCfg = t.match(/^Configure\s+'(.+?)'\.?$/i);
+  if (mCfg) {
+    const nombre = CIS_NOMBRES.find(([re]) => re.test(mCfg[1]))?.[1] ?? mCfg[1];
+    return `Configurar «${nombre}»`;
+  }
+  const mEns = t.match(/^Ensure\s+'(.+?)'\.?$/i);
+  if (mEns) {
+    const nombre = CIS_NOMBRES.find(([re]) => re.test(mEns[1]))?.[1] ?? mEns[1];
+    return `Asegurar «${nombre}»`;
+  }
+  // Fallback: traducir por nombre conocido dentro del texto
+  const hit = CIS_NOMBRES.find(([re]) => re.test(t));
+  return hit ? hit[1] : t;
+}
+function traduceValorCis(v: string): string {
+  return v
+    .replace(/or more password\(s\)/i, 'o más contraseñas')
+    .replace(/or more day\(s\)/i, 'o más día(s)')
+    .replace(/or more minute\(s\)/i, 'o más minuto(s)')
+    .replace(/or more character\(s\)/i, 'o más caracteres')
+    .replace(/or fewer invalid logon attempt\(s\), but not 0/i, 'o menos intentos fallidos, pero distinto de 0')
+    .replace(/Success and Failure/i, 'Correcto y erróneo')
+    .replace(/\bEnabled\b/i, 'Habilitado')
+    .replace(/\bDisabled\b/i, 'Deshabilitado');
+}
+/** Remediación concisa en español para un control CIS (la original viene en inglés y muy larga). */
+function traduceRemediacionCis(title: string): string {
+  return `Aplicar la configuración recomendada por el estándar CIS para «${traduceControlCis(title)}», preferiblemente de forma centralizada por Directiva de grupo (GPO) para cubrir todos los equipos a la vez. Validar en un equipo de prueba antes de desplegar al resto.`;
+}
+/** Explicación ejecutiva "qué es y cómo aporta al servicio", en recuadro, antes de una tabla técnica. */
+function queAporta(t: string): string {
+  const negrilla = (s: string): string => s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  return `<div style="background:${C.fondo};border-left:3px solid ${C.marca};border-radius:4px;padding:7px 11px;margin:4px 0 10px;font-size:9.5px;line-height:1.5;color:${C.texto}"><b style="color:${C.tinta}">Para qué sirve.</b> ${negrilla(esc(t))}</div>`;
+}
 function mono(t: string): string {
   return `<span style="font-family:${MONO};font-size:9.5px;background:${C.code};padding:1px 4px;border-radius:3px">${esc(t)}</span>`;
 }
@@ -193,7 +265,7 @@ function graficoSerie(m: TechMetrics): string {
 function seccionAlcance(m: TechMetrics): string {
   const s = m.salud;
   let out = rich(
-    `El informe cubre la telemetría recibida por el manager de Wazuh entre ${m.periodo.rangoTexto}. La ventana se evalúa en hora de Colombia y los cortes son reproducibles: cualquier consulta de este documento devuelve los mismos resultados si se ejecuta con el mismo rango.`
+    `El informe cubre la telemetría recibida por el sistema de correlación (SIEM) del SOC entre ${m.periodo.rangoTexto}, proveniente de los endpoints del cliente, el perímetro de red (SonicWall) y la nube corporativa (Microsoft 365). La ventana se evalúa en hora de Colombia y los cortes son reproducibles: cualquier consulta de este documento devuelve los mismos resultados si se ejecuta con el mismo rango.`
   );
 
   out += tabla(
@@ -202,7 +274,7 @@ function seccionAlcance(m: TechMetrics): string {
       ['Ventana analizada', `${esc(m.periodo.rangoTexto)}`],
       ['Granularidad de la serie', esc(m.periodo.granularidad)],
       ['Índice consultado', mono(`${process.env.WAZUH_ALERTS_INDEX ?? 'wazuh-alerts-*'}`)],
-      ['Agentes registrados / activos', m.agentes.total ? `${fmt(m.agentes.total)} / ${fmt(m.agentes.activos)}` : '0 / 0 — visibilidad del cliente por red y nube (SonicWall + O365)'],
+      ['Endpoints del cliente: registrados / activos', m.agentes.total ? `${fmt(m.agentes.total)} / ${fmt(m.agentes.activos)} — complementados con red (SonicWall) y nube (Microsoft 365)` : '0 / 0 — visibilidad del cliente por red y nube (SonicWall + O365)'],
       ['Reglas distintas disparadas', fmt(m.reglasDistintas)],
       ['Reglas propias cargadas', fmt(m.reglasPropias.length)],
       ['Supresiones activas', fmt(m.supresiones.length)],
@@ -211,6 +283,9 @@ function seccionAlcance(m: TechMetrics): string {
   );
 
   out += h3('Estado de la telemetría');
+  out += queAporta(
+    'Mide la **salud de la fuente de datos**: si el SOC estuvo recibiendo eventos de forma continua o si hubo tramos sin información. Importa porque **lo que no se registra no se puede detectar**: un corte de ingesta o un agente mudo es una ventana ciega. Esta tabla permite distinguir "no pasó nada" de "no lo vimos".'
+  );
   const filas: string[][] = [
     ['Tramos sin ningún evento', `${fmt(s.bucketsVacios)} de ${fmt(s.bucketsTotales)}`, s.bucketsVacios === 0 ? 'Ingesta continua.' : 'Revisar interrupciones de ingesta.'],
     ['Mayor tramo sin datos', s.mayorHueco ? `${s.mayorHueco.horas} h desde ${esc(s.mayorHueco.desde)}` : '—', s.mayorHueco ? 'Ventana ciega: sin detección posible.' : 'Sin interrupciones relevantes.'],
@@ -221,10 +296,22 @@ function seccionAlcance(m: TechMetrics): string {
 
   if (s.versionesAgente.length) {
     out += h3('Versiones del agente en el parque');
+    const hayDesconocida = s.versionesAgente.some((v) => !v.version || v.version === '—' || /desconocid/i.test(v.version));
     out += tabla(
       ['Versión', 'Agentes'],
-      s.versionesAgente.map((v) => [mono(v.version), fmt(v.agentes)]),
+      s.versionesAgente.map((v) => [
+        (!v.version || v.version === '—' || /desconocid/i.test(v.version))
+          ? 'Sin reportar (equipo recién instalado)'
+          : mono(v.version),
+        fmt(v.agentes),
+      ]),
       { anchos: ['70%', '30%'] }
+    );
+    out += nota(
+      'La columna "Agentes" es cuántos equipos corren cada versión. ' +
+      (hayDesconocida
+        ? '"Sin reportar" corresponde a equipos registrados en el SOC que aún no completaron su primer enlace (recién instalados): el agente todavía no ha informado su versión. Se regulariza al conectar por primera vez.'
+        : 'Un parque homogéneo en una sola versión reciente simplifica el soporte y garantiza la misma cobertura de detección en todos los equipos.')
     );
   }
 
@@ -274,6 +361,9 @@ function seccionPanorama(m: TechMetrics): string {
 
   // Top reglas
   out += h3('Reglas con mayor volumen');
+  out += queAporta(
+    'Una "regla" es un patrón que el SOC vigila (p. ej. "fallo de inicio de sesión" o "conexión a IP hostil"); cuando un evento lo cumple, **dispara** y queda contado. Esta tabla muestra las que más veces se activaron. **Aporta dos cosas**: señala dónde se concentra la actividad real de la organización y, si una sola regla acapara el volumen, indica dónde hay que **afinar** para que las alertas de verdad importantes no queden sepultadas bajo el ruido.'
+  );
   out += tabla(
     ['ID', 'Nivel', 'Descripción', 'Eventos', '% vol.', 'Agentes', 'ATT&CK'],
     m.topReglas.map((r) => [
@@ -290,6 +380,9 @@ function seccionPanorama(m: TechMetrics): string {
 
   // Top agentes
   out += h3('Agentes con mayor actividad');
+  out += queAporta(
+    'Un "agente" es el equipo (computador o servidor) con el sensor del SOC instalado. Aquí se ordenan por cuántos eventos generaron. **Sirve para ubicar rápidamente los equipos que concentran la actividad** y, sobre todo, los que acumulan eventos de nivel alto o crítico, que son los que merecen una mirada del analista. Mucho volumen no equivale a estar comprometido: un servidor que presta más servicios genera más registros por naturaleza.'
+  );
   out += tabla(
     ['Agente', 'Eventos', 'Nivel ≥ 12', 'Nivel 8–11', 'Reglas distintas'],
     m.topAgentes.map((a) => [
@@ -307,10 +400,15 @@ function seccionPanorama(m: TechMetrics): string {
 }
 
 function seccionDominios(m: TechMetrics): string {
-  let out = '';
+  let out = rich(
+    'Esta sección descompone la actividad del periodo por **dominio de seguridad** —accesos, exposición al exterior, técnicas de ataque, integridad de archivos, vulnerabilidades, configuración y comportamiento—. Cada dominio responde a una pregunta distinta sobre la postura del cliente; verlos por separado permite entender *de qué tipo* es el riesgo, no solo *cuánto* hay.'
+  );
 
   // --- Accesos
   out += h3('3.1 Accesos y autenticación');
+  out += queAporta(
+    'Vigila los intentos de **iniciar sesión** en los sistemas del cliente: cuántos fallaron, cuántos tuvieron éxito y desde qué **países** llegan. Es la primera línea de defensa contra robo de credenciales, fuerza bruta y accesos no autorizados; un ratio de fallo muy alto desde direcciones públicas es la huella típica de un ataque automatizado de adivinación de contraseñas.'
+  );
   if (m.auth.fallos + m.auth.exitos === 0) {
     out += rich('No se registraron eventos de autenticación en la ventana. Conviene verificar que los decoders de autenticación estén activos en los agentes.');
   } else {
@@ -340,6 +438,9 @@ function seccionDominios(m: TechMetrics): string {
 
   // --- Exposición
   out += h3('3.2 Exposición y perímetro');
+  out += queAporta(
+    'Muestra las **direcciones públicas de Internet** que interactuaron con la organización y desde qué **países** lo hicieron, además de los servicios que quedan expuestos hacia afuera. Aporta la foto de "quién nos está mirando desde fuera": las IP que tocan muchas reglas distintas suelen estar explorando la superficie antes de un intento dirigido, y son las candidatas naturales a bloqueo en el firewall.'
+  );
   if (m.ipsExternas.length) {
     out += tabla(
       ['IP pública', 'País', 'Eventos', 'Nivel máx', 'Reglas', 'Agentes alcanzados', 'Regla de ejemplo'],
@@ -379,6 +480,9 @@ function seccionDominios(m: TechMetrics): string {
 
   // --- MITRE
   out += h3('3.3 Cobertura MITRE ATT&CK');
+  out += queAporta(
+    'MITRE ATT&CK es el **catálogo estándar mundial** de las tácticas y técnicas que usan los atacantes reales (p. ej. "acceso inicial", "escalamiento de privilegios", "exfiltración"). Cruzar las detecciones del periodo contra ese marco permite responder dos preguntas de negocio: **qué tipo de comportamiento adversario estamos viendo** y, más importante, **dónde tenemos puntos ciegos** —tácticas sobre las que hoy no generaríamos ninguna alerta—. Es la forma objetiva de medir la madurez de la detección.'
+  );
   if (m.mitre.tecnicas.length) {
     out += tabla(
       ['Técnica', 'Nombre', 'Tácticas', 'Eventos', 'Nivel máx'],
@@ -415,6 +519,9 @@ function seccionDominios(m: TechMetrics): string {
 
   // --- FIM
   out += h3('3.4 Integridad de archivos');
+  out += queAporta(
+    'La **integridad de archivos (FIM)** vigila cambios —altas, modificaciones y borrados— en archivos y carpetas sensibles de cada equipo (configuración del sistema, cuentas, claves). Aporta capacidad de **detectar manipulación**: un atacante que logra entrar suele alterar archivos del sistema para persistir o escalar privilegios, y también permite probar ante una auditoría qué cambió, cuándo y quién. No todo cambio es malicioso; lo que la herramienta garantiza es que ninguno pase desapercibido.'
+  );
   if (m.fim.total > 0) {
     out += rich(`${fmt(m.fim.total)} cambios registrados: ${m.fim.added} altas, ${m.fim.modified} modificaciones y ${m.fim.deleted} borrados.`);
     out += tabla(
@@ -477,6 +584,9 @@ function seccionDominios(m: TechMetrics): string {
 
   // --- SCA
   out += h3('3.6 Configuración segura (SCA / CIS)');
+  out += queAporta(
+    'El **SCA (Security Configuration Assessment)** audita cómo está configurado cada equipo frente al estándar internacional **CIS Benchmark** (contraseñas, auditoría, bloqueo de cuentas, servicios, etc.). Mientras las vulnerabilidades son "fallos de fábrica" del software, aquí se mide la **configuración que depende de la organización**. Aporta el "qué tan endurecido está el equipo": determina hasta dónde podría avanzar un atacante tras el acceso inicial. Un score bajo no es una brecha hoy, pero convierte un incidente puntual en uno grave.'
+  );
   if (m.sca) {
     const s = m.sca;
     out += rich(`Score promedio ${s.resumen.scorePromedio} % sobre ${fmt(s.resumen.totalChecks)} controles evaluados en ${s.resumen.agentesEvaluados} host(s): ${fmt(s.resumen.pass)} superados y ${fmt(s.resumen.fail)} fallidos.`);
@@ -494,9 +604,10 @@ function seccionDominios(m: TechMetrics): string {
     if (s.topFallidos.length) {
       out += tabla(
         ['Control fallido', 'Hosts', 'Remediación'],
-        s.topFallidos.slice(0, 8).map((c) => [esc(c.title), fmt(c.count), esc((c.remediation || '—').slice(0, 300))]),
-        { anchos: ['34%', '8%', '58%'], size: 9 }
+        s.topFallidos.slice(0, 8).map((c) => [esc(traduceControlCis(c.title)), fmt(c.count), esc(traduceRemediacionCis(c.title))]),
+        { anchos: ['38%', '8%', '54%'], size: 9 }
       );
+      out += nota('Controles traducidos del estándar CIS Benchmark. "Hosts" es en cuántos equipos del cliente falla ese mismo control: corregirlo de forma centralizada (GPO) lo cierra en todos a la vez.');
     }
   } else {
     out += rich('El módulo SCA no devolvió datos en esta ejecución.');
@@ -504,6 +615,9 @@ function seccionDominios(m: TechMetrics): string {
 
   // --- Inteligencia y comportamiento
   out += h3('3.7 Inteligencia de amenazas y comportamiento');
+  out += queAporta(
+    'Combina dos capacidades. La **inteligencia de amenazas** compara la actividad de la red contra listas de indicadores maliciosos conocidos (IP, dominios y URL reportados por terceros): una coincidencia es la señal de mayor valor, porque el indicador ya fue asociado a un ataque real. El **análisis de comportamiento (UEBA)** aprende lo que es normal para cada usuario y avisa cuando se desvía —horarios, orígenes o equipos inusuales—, que es como se detecta el **uso de credenciales robadas** aunque la contraseña sea la correcta.'
+  );
   if (m.iocMatches.length) {
     out += tabla(
       ['Tipo', 'Indicador', 'Fuente', 'Alertas', 'Agente', 'Última vez'],
@@ -524,6 +638,10 @@ function seccionDominios(m: TechMetrics): string {
         String(a.score), esc(a.titulo), esc(a.estado),
       ]),
       { anchos: ['16%', '18%', '11%', '8%', '35%', '12%'], size: 9 }
+    );
+    out += nota(
+      'Cómo leer los detectores: «ráfaga de fallos de autenticación» = muchos intentos de inicio de sesión fallidos en poco tiempo sobre una misma entidad (posible fuerza bruta). ' +
+      '«accedió a un host fuera de su patrón» significa que el usuario inició sesión o se conectó a un equipo que no forma parte de su comportamiento habitual: por sí solo no es un ataque (puede ser una tarea nueva o un apoyo puntual), pero es exactamente el rastro que deja un movimiento lateral con credenciales robadas, por lo que se confirma con el usuario. El «score» es qué tan marcada es la desviación frente a su línea base.'
     );
   }
 
@@ -562,7 +680,7 @@ function fichaHallazgo(x: HallazgoTecnico, n: number): string {
 function seccionPlan(m: TechMetrics, a: AnalisisTecnico): string {
   if (!a.plan.length) return rich('No se derivaron acciones del análisis: no se identificaron hallazgos en el periodo.');
   let out = rich(
-    'Cada acción proviene de un hallazgo concreto de la sección anterior. Las fechas objetivo se calculan desde la emisión del informe y son ajustables según la capacidad real del equipo; el criterio de corte ante falta de capacidad debe ser la severidad.'
+    'Cada acción proviene de un hallazgo concreto de la sección anterior. El plan está **repartido entre responsables** según su naturaleza: lo que opera el SOC (bloqueos, triage, afinamiento de reglas, búsqueda de amenazas) y lo que depende del cliente (parcheo, endurecimiento de equipos, regularización de agentes recién instalados, MFA). Las fechas objetivo se calculan desde la emisión del informe y son ajustables según la capacidad real del equipo; si la carga excede la capacidad, el criterio de corte debe ser la severidad, no el orden de aparición. Al tratarse del primer periodo del servicio, varias acciones apuntan a **completar la puesta a punto** (enlazar los endpoints pendientes, elevar la configuración segura) más que a contener incidentes activos.'
   );
   out += tabla(
     ['#', 'Acción', 'Dominio', 'Sev.', 'Responsable', 'Esfuerzo', 'Fecha objetivo', 'Criterio de cierre'],
@@ -617,19 +735,32 @@ function seccionAnexos(m: TechMetrics, a: AnalisisTecnico): string {
     out += rich('No se extrajeron indicadores relevantes en el periodo.');
   }
 
-  out += h3('Anexo B. Inventario de agentes');
+  out += h3('Anexo B. Inventario de endpoints del cliente');
   if (m.inventario.length) {
+    const activos = m.inventario.filter((a) => a.status === 'active').length;
+    const nunca = m.inventario.filter((a) => a.status === 'never_connected').length;
+    const desc = m.inventario.length - activos - nunca;
+    const estadoPill = (st: string): string =>
+      st === 'active' ? pill('activo', C.ok)
+      : st === 'never_connected' ? pill('sin primer enlace', C.media)
+      : pill('desconectado', C.alta);
+    out += rich(
+      `Parque de **${m.inventario.length} endpoint(s)** del cliente con agente del SOC instalado: **${activos} activo(s)**` +
+      `${desc ? `, ${desc} desconectado(s) (apagados o fuera de línea al corte)` : ''}` +
+      `${nunca ? ` y ${nunca} recién instalado(s) pendiente(s) de su primer enlace` : ''}. ` +
+      'Este inventario es solo la capa de endpoint; la cobertura del servicio incluye además el perímetro de red (SonicWall) y la nube corporativa (Microsoft 365), que no dependen de un agente por equipo.'
+    );
     out += tabla(
-      ['Agente', 'IP', 'Estado', 'Sistema operativo', 'Versión', 'Último contacto'],
-      m.inventario.slice(0, 40).map((ag) => [
+      ['Endpoint', 'IP', 'Estado', 'Sistema operativo', 'Versión agente', 'Último contacto'],
+      m.inventario.slice(0, 45).map((ag) => [
         `<b>${esc(ag.name)}</b>`,
-        mono(ag.ip || '—'),
-        ag.status === 'active' ? pill('activo', C.ok) : pill(ag.status, C.alta),
+        mono(ag.ip && ag.ip !== 'any' ? ag.ip : '—'),
+        estadoPill(ag.status),
         esc(ag.os || '—'),
-        mono(ag.version || '—'),
-        esc(ag.lastKeepAlive || '—'),
+        ag.version ? mono(ag.version) : '<span style="color:#9aa1ab">sin reportar</span>',
+        esc(ag.lastKeepAlive && ag.lastKeepAlive !== '—' ? ag.lastKeepAlive : '—'),
       ]),
-      { anchos: ['17%', '13%', '11%', '27%', '14%', '18%'], size: 8.5 }
+      { anchos: ['19%', '12%', '13%', '26%', '14%', '16%'], size: 8.5 }
     );
   }
 
@@ -690,9 +821,12 @@ function seccionRed(m: TechMetrics): string {
       'para poblar esta sección debe estar activo el App Control y el registro de sesiones en sus políticas.'
     );
   }
-  let out = rich(
-    'Tráfico observado por el SonicWall (App Control y reenvío) durante el periodo: patrones de uso ' +
-    '(por número de sesiones) y consumo de ancho de banda (por volumen en bytes registrado en las sesiones).', 11
+  let out = queAporta(
+    'Muestra **qué circula por el enlace a Internet** de la organización: cuánto tráfico, de qué tipo, qué equipos consumen más y hacia dónde van las conexiones. Aporta dos cosas al servicio: **operación** (detectar saturación del enlace o un equipo que consume de forma anómala) y **seguridad** (un host que habla mucho con un destino externo raro puede ser una fuga de datos o un canal de control de malware). Los datos provienen del firewall SonicWall.'
+  );
+  out += rich(
+    'Tráfico observado por el SonicWall durante el periodo: patrones de uso (por número de sesiones) y ' +
+    'consumo de ancho de banda (por volumen en bytes registrado en las sesiones).', 11
   );
   out += kpiGrid([
     { valor: fmtBytes(r.volumenBytes), etiqueta: 'Volumen de tráfico', pie: 'enviado + recibido' },
@@ -730,23 +864,16 @@ function seccionRed(m: TechMetrics): string {
     );
   }
   if (r.topAppsVol.length) {
-    out += h3('Aplicaciones por consumo de ancho de banda');
+    out += h3('Categorías de aplicación por consumo de ancho de banda');
     out += tabla(
-      ['Aplicación', 'Volumen'],
-      r.topAppsVol.map((x) => [mono(esc(x.app)), fmtBytes(x.bytes)]),
+      ['Categoría de aplicación', 'Volumen'],
+      r.topAppsVol.map((x) => [esc(x.app), fmtBytes(x.bytes)]),
       { anchos: ['70%', '30%'] }
     );
-  }
-  if (r.topApps.length) {
-    out += h3('Aplicaciones más usadas (por número de sesiones)');
-    out += tabla(
-      ['Aplicación', 'Sesiones', '% de sesiones', ''],
-      r.topApps.map((x) => [mono(esc(x.app)), fmt(x.conteo), `${x.pct} %`, barra(x.pct)]),
-      { anchos: ['34%', '16%', '16%', '34%'] }
-    );
+    out += nota('El SonicWall clasifica el tráfico por categoría de aplicación (no por aplicación individual); esta vista ordena esas categorías por volumen consumido.');
   }
   if (r.categorias.length) {
-    out += h3('Categorías de tráfico');
+    out += h3('Categorías de tráfico (por número de sesiones)');
     out += tabla(
       ['Categoría', 'Sesiones'],
       r.categorias.map((x) => [esc(x.categoria), fmt(x.conteo)]),
@@ -779,10 +906,13 @@ function seccionRed(m: TechMetrics): string {
 
 function seccionSuperficieTech(m: TechMetrics): string {
   const s = m.superficie;
+  const asmVal = s.asmDominios > 0
+    ? `${s.asmDominios} dominio(s) vigilado(s) · ${s.asmActivos} activo(s) · ${s.asmHallazgos} exposición(es) abierta(s)${s.asmHallazgos ? ` (${s.asmCriticos} alto/crítico)` : ''}`
+    : `${s.asmHallazgos} exposición(es) abierta(s)${s.asmHallazgos ? ` (${s.asmCriticos} alto/crítico)` : ''}`;
   const rows: [string, string][] = [
-    ['Superficie externa expuesta a Internet (hallazgos abiertos)', `${s.asmHallazgos} (${s.asmCriticos} alto/crítico)`],
-    ['Dominios que suplantan la marca (typosquatting)', `${s.drpLookalikes} (${s.drpConMx} con MX)`],
-    ['Credenciales corporativas filtradas', String(s.credencialesExpuestas)],
+    ['Superficie externa expuesta a Internet (ASM)', asmVal],
+    ['Dominios que suplantan la marca del cliente (typosquatting)', `${s.drpLookalikes} (${s.drpConMx} con correo activo)`],
+    ['Credenciales corporativas del cliente filtradas', String(s.credencialesExpuestas)],
     ['Amenazas de identidad abiertas (ITDR: viaje imposible / MFA)', String(s.itdrAmenazas)],
     ['Señales de compromiso de correo (BEC)', String(s.becSenales)],
     ['Uso de IA generativa no autorizada (Shadow-AI)', `${s.shadowAiEquipos} equipo(s) · ${s.shadowAiServicios} servicio(s)`],
@@ -791,9 +921,13 @@ function seccionSuperficieTech(m: TechMetrics): string {
     <td style="padding:5px 8px;border-bottom:1px solid ${C.linea};font-size:11px;color:${C.tinta}">${esc(k)}</td>
     <td style="padding:5px 8px;border-bottom:1px solid ${C.linea};font-size:11.5px;font-weight:700;text-align:right;color:${C.tinta};white-space:nowrap">${esc(v)}</td>
   </tr>`).join('');
+  const notaAsm = s.asmDominios > 0
+    ? `El SOC monitorea de forma continua ${s.asmDominios} dominio(s) propio(s) del cliente: descubre los activos publicados a Internet (${s.asmActivos} detectado(s)) y verifica que no tengan exposiciones aprovechables. ${s.asmHallazgos === 0 ? 'En este corte no hay exposiciones abiertas de alto riesgo sobre los dominios del cliente.' : ''}`
+    : 'La vigilancia de superficie externa (ASM) está en puesta a punto para los dominios del cliente; a medida que completen sus escaneos, los activos y exposiciones aparecerán aquí.';
   return `<h2 style="font-size:14.5px;color:${C.tinta};margin:24px 0 11px;padding:0 0 6px;border-bottom:2px solid ${C.marca};page-break-after:avoid">Vigilancia extendida (superficie externa)</h2>
-  <p style="font-size:11px;line-height:1.6;color:${C.texto};margin:0 0 8px;text-align:justify">Estado de las capacidades de vigilancia fuera del perímetro operadas por el SOC: superficie externa (ASM), suplantación de marca (DRP), credenciales filtradas, amenazas de identidad (ITDR), correo (anti-BEC) y uso de IA no autorizada (Shadow-AI).</p>
-  <table style="width:100%;border-collapse:collapse;margin:4px 0 12px;page-break-inside:avoid">${filas}</table>`;
+  <p style="font-size:11px;line-height:1.6;color:${C.texto};margin:0 0 8px;text-align:justify">Estado de las capacidades de vigilancia fuera del perímetro operadas por el SOC: superficie externa (ASM), suplantación de marca (DRP), credenciales filtradas, amenazas de identidad (ITDR), correo (anti-BEC) y uso de IA no autorizada (Shadow-AI). Mide lo que un atacante ve del cliente <b>desde Internet</b>, sin tocar su red interna.</p>
+  <table style="width:100%;border-collapse:collapse;margin:4px 0 8px;page-break-inside:avoid">${filas}</table>
+  <p style="font-size:9px;color:${C.suave};margin:3px 0 11px;font-style:italic">${esc(notaAsm)}</p>`;
 }
 
 export function buildTechnicalHtml(m: TechMetrics): string {

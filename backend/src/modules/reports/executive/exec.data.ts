@@ -71,6 +71,7 @@ export interface PosturaEndpoints {
 
 export interface SuperficieExterna {
   asmHallazgos: number; asmCriticos: number;
+  asmDominios: number; asmActivos: number; asmPuertos: number;   // superficie monitoreada (dominios, activos, puertos abiertos)
   drpLookalikes: number; drpConMx: number;
   credencialesExpuestas: number;
   itdrAmenazas: number;
@@ -472,22 +473,37 @@ async function gestionDe(p: Periodo): Promise<GestionIncidentes> {
 // --------------------------------------------------------------------------
 
 export async function collectSuperficie(): Promise<SuperficieExterna> {
-  const one = async (sql: string): Promise<number> => {
-    const r = await query<{ n: number }>(sql).catch(() => [{ n: 0 }]);
+  const one = async (sql: string, params: unknown[] = []): Promise<number> => {
+    const r = await query<{ n: number }>(sql, params).catch(() => [{ n: 0 }]);
     return r[0]?.n ?? 0;
   };
-  const [asm, asmCrit, drp, drpMx, creds, itdr, bec, saDev, saSvc] = await Promise.all([
+  // Marcas/dominios legados a excluir de los entregables (p. ej. col-law, marca anterior
+  // del cliente). Se filtran en credenciales y DRP para no reportar información del dominio
+  // legado como si fuera superficie vigente del cliente. Se usa NOT LIKE ALL(array) para
+  // capturar también los lookalikes que no contienen la cadena literal.
+  const redact = (process.env.REPORT_REDACT_DOMAINS || 'col-law.com,col-law.co,collaw')
+    .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const patterns = redact.map((d) => `%${d}%`);
+  const [asm, asmCrit, asmDom, asmAct, asmPort, drp, drpMx, creds, itdr, bec, saDev, saSvc] = await Promise.all([
     one("SELECT count(*)::int AS n FROM asm_findings WHERE estado='open'"),
     one("SELECT count(*)::int AS n FROM asm_findings WHERE estado='open' AND severidad IN ('critica','alta')"),
-    one("SELECT count(*)::int AS n FROM drp_findings WHERE estado='open'"),
-    one("SELECT count(*)::int AS n FROM drp_findings WHERE estado='open' AND (meta->>'mx')='true'"),
-    one("SELECT count(*)::int AS n FROM credexp_accounts WHERE estado <> 'dismissed'"),
+    one("SELECT count(*)::int AS n FROM asm_domains WHERE habilitado IS NOT false"),
+    one("SELECT count(DISTINCT coalesce(host,ip))::int AS n FROM asm_assets"),
+    one("SELECT count(DISTINCT puerto)::int AS n FROM asm_findings WHERE puerto IS NOT NULL"),
+    one("SELECT count(*)::int AS n FROM drp_findings WHERE estado='open' AND lower(coalesce(brand,'')) NOT LIKE ALL($1::text[]) AND lower(coalesce(dominio,'')) NOT LIKE ALL($1::text[])", [patterns]),
+    one("SELECT count(*)::int AS n FROM drp_findings WHERE estado='open' AND (meta->>'mx')='true' AND lower(coalesce(brand,'')) NOT LIKE ALL($1::text[]) AND lower(coalesce(dominio,'')) NOT LIKE ALL($1::text[])", [patterns]),
+    one("SELECT count(*)::int AS n FROM credexp_accounts WHERE estado <> 'dismissed' AND lower(coalesce(domain,'')) NOT LIKE ALL($1::text[])", [patterns]),
     one("SELECT count(*)::int AS n FROM itdr_findings WHERE estado='open'"),
     one("SELECT count(*)::int AS n FROM bec_findings WHERE estado='open'"),
     one("SELECT count(DISTINCT srcip)::int AS n FROM shadow_ai_usage WHERE sanctioned=false"),
     one("SELECT count(DISTINCT service)::int AS n FROM shadow_ai_usage WHERE sanctioned=false"),
   ]);
-  return { asmHallazgos: asm, asmCriticos: asmCrit, drpLookalikes: drp, drpConMx: drpMx, credencialesExpuestas: creds, itdrAmenazas: itdr, becSenales: bec, shadowAiEquipos: saDev, shadowAiServicios: saSvc };
+  return {
+    asmHallazgos: asm, asmCriticos: asmCrit,
+    asmDominios: asmDom, asmActivos: asmAct, asmPuertos: asmPort,
+    drpLookalikes: drp, drpConMx: drpMx, credencialesExpuestas: creds,
+    itdrAmenazas: itdr, becSenales: bec, shadowAiEquipos: saDev, shadowAiServicios: saSvc,
+  };
 }
 
 export async function collectMetrics(entrada: Periodo | string): Promise<ReportMetrics> {

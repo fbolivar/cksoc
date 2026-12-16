@@ -753,34 +753,38 @@ const BYTES_SCRIPT = {
 };
 
 async function redDelPeriodo(p: Periodo): Promise<RedData> {
-  const forti = [{ match: { 'rule.groups': 'sonicwall' } }];
-  const sesion = [...forti, { terms: { 'data.subtype': ['app-ctrl', 'forward'] } }];
+  // En este despliegue el firewall es SonicWall y sus eventos NO traen los campos
+  // data.subtype / data.app (propios de FortiGate). La telemetría de tráfico viene
+  // en rule.groups='sonicwall' con data.appcat (categoría de aplicación), data.hostname
+  // (SNI), data.srcip/dstip y data.sentbyte/rcvdbyte. Las "sesiones" son los eventos
+  // de tráfico (los que llevan destino).
+  const sonic = { match: { 'rule.groups': 'sonicwall' } };
+  const trafico = [sonic, { exists: { field: 'data.dstip' } }];
   const vol = { sum: { script: BYTES_SCRIPT } };
   type B = { key: string; doc_count: number };
   type BV = B & { v: { value: number } };
   const data = await search<{
     hits: { total: { value: number } };
     aggregations: {
-      subt: { buckets: B[] }; apps: { buckets: B[] }; appsVol: { buckets: BV[] }; cats: { buckets: B[] };
+      cats: { buckets: B[] }; catsVol: { buckets: BV[] };
       talk: { buckets: (BV & { d: { value: number } })[] }; dst: { buckets: BV[] }; dom: { buckets: B[] };
       volTotal: { value: number };
     };
   }>({
     size: 0,
     track_total_hits: true,
-    query: { bool: { filter: [rango(p), ...sesion] } },
+    query: { bool: { filter: [rango(p), ...trafico] } },
     aggs: {
       volTotal: vol,
-      subt: { terms: { field: 'data.subtype', size: 10 } },
-      apps: { terms: { field: 'data.app', size: 12 } }, // por nº de sesiones (orden por conteo)
-      appsVol: { terms: { field: 'data.app', size: 10, order: { v: 'desc' } }, aggs: { v: vol } }, // por volumen
-      cats: { terms: { field: 'data.appcat', size: 8 } },
+      cats: { terms: { field: 'data.appcat', size: 12 } },                                   // categorías por nº de sesiones
+      catsVol: { terms: { field: 'data.appcat', size: 10, order: { v: 'desc' } }, aggs: { v: vol } }, // categorías por volumen
       talk: { terms: { field: 'data.srcip', size: 10, order: { v: 'desc' } }, aggs: { v: vol, d: { cardinality: { field: 'data.dstip' } } } },
       dst: { terms: { field: 'data.dstip', size: 10, order: { v: 'desc' } }, aggs: { v: vol } },
-      dom: { terms: { field: 'data.hostname', size: 12 } },
+      dom: { terms: { field: 'data.hostname', size: 12 } },                                   // SNI / destino
     },
   });
-  const ipsEventos = await contar(p, [...forti, { term: { 'data.subtype': 'ips' } }]);
+  // Eventos IPS del SonicWall (detecciones de red): grupo 'ips' dentro de sonicwall.
+  const ipsEventos = await contar(p, [sonic, { match: { 'rule.groups': 'ips' } }]);
   const interfaces = await getInterfacePeriod(p.gte, p.lt).catch(() => [] as IfacePeriodStat[]);
   const total = data?.hits?.total?.value ?? 0;
   const a = data?.aggregations;
@@ -789,9 +793,10 @@ async function redDelPeriodo(p: Periodo): Promise<RedData> {
     ipsEventos,
     interfaces,
     volumenBytes: a?.volTotal?.value ?? 0,
-    subtipos: (a?.subt.buckets ?? []).map((x) => ({ nombre: x.key, conteo: x.doc_count })),
-    topApps: (a?.apps.buckets ?? []).map((x) => ({ app: x.key, conteo: x.doc_count, pct: total ? Math.round((x.doc_count / total) * 1000) / 10 : 0 })),
-    topAppsVol: (a?.appsVol.buckets ?? []).filter((x) => (x.v?.value ?? 0) > 0).map((x) => ({ app: x.key, bytes: x.v?.value ?? 0 })),
+    subtipos: [],
+    // SonicWall no entrega aplicación individual: la unidad disponible es la CATEGORÍA.
+    topApps: (a?.cats.buckets ?? []).map((x) => ({ app: x.key, conteo: x.doc_count, pct: total ? Math.round((x.doc_count / total) * 1000) / 10 : 0 })),
+    topAppsVol: (a?.catsVol.buckets ?? []).filter((x) => (x.v?.value ?? 0) > 0).map((x) => ({ app: x.key, bytes: x.v?.value ?? 0 })),
     categorias: (a?.cats.buckets ?? []).map((x) => ({ categoria: x.key, conteo: x.doc_count })),
     topTalkers: (a?.talk.buckets ?? []).map((x) => ({ ip: x.key, sesiones: x.doc_count, destinos: x.d?.value ?? 0, bytes: x.v?.value ?? 0 })),
     topDestinos: (a?.dst.buckets ?? []).map((x) => ({ ip: x.key, conteo: x.doc_count, bytes: x.v?.value ?? 0, pais: isPublicIP(x.key) ? (geolocate(x.key)?.country ?? null) : null })),
@@ -870,6 +875,22 @@ export async function collectTechMetrics(p: Periodo, titulo: string): Promise<Te
 
   const superficie = await collectSuperficie();
   const vigilancia = await collectVigilancia(720).catch(() => undefined);
+
+  // Reescritura de la marca/dominio legado del cliente (p. ej. correos @col-law.com de
+  // la identidad UEBA) por el dominio vigente, para no filtrar la marca anterior en el
+  // entregable. No altera la detección, solo la presentación.
+  const REDACT_DOMS = (process.env.REPORT_REDACT_DOMAINS || 'col-law.com,col-law.co,collaw')
+    .split(',').map((s: string) => s.trim()).filter(Boolean);
+  const BRAND_DOM = (process.env.REPORT_BRAND_DOMAIN || 'bbglegal.co').trim();
+  const scrub = (s: string | null | undefined): string => {
+    let out = String(s ?? '');
+    for (const d of REDACT_DOMS) out = out.replace(new RegExp(d.replace(/[.\\]/g, '\\$&'), 'gi'), BRAND_DOM);
+    return out;
+  };
+  auth.usuariosAtacados = auth.usuariosAtacados.map((u) => ({ ...u, usuario: scrub(u.usuario) }));
+  auth.usuariosConExito = auth.usuariosConExito.map((u) => ({ ...u, usuario: scrub(u.usuario) }));
+  fim.cambios = fim.cambios.map((c) => ({ ...c, usuario: scrub(c.usuario) }));
+  for (const i of iocMatches) { (i as { value: string }).value = scrub(i.value); }
   // Solo-cliente en las secciones de detalle del informe (excluye infra del SOC)
   const puertosCliente = puertos.filter((pr) => !isSocInfra(pr.agent));
   const scaCliente = sca ? { ...sca, agentes: sca.agentes.filter((a) => !isSocInfra(a.agent)) } : null;
@@ -917,8 +938,8 @@ export async function collectTechMetrics(p: Periodo, titulo: string): Promise<Te
 
     gestion,
     anomalias: anomalias.map((a) => ({
-      detector: a.detector, entidad: a.entity, severidad: a.severity,
-      score: a.score, titulo: a.title, estado: a.status, ts: a.last_seen,
+      detector: a.detector, entidad: scrub(a.entity), severidad: a.severity,
+      score: a.score, titulo: scrub(a.title), estado: a.status, ts: a.last_seen,
     })),
     bloqueos: bloqueos.map((b) => ({
       ip: b.ip, motivo: b.motivo, ts: b.created_at,

@@ -78,9 +78,12 @@ export function seccionVigilancia(v: Vigilancia | undefined, modo: 'exec' | 'tec
 
   // 5. Superficie externa (ASM)
   out.push(h3(5, 'Superficie externa expuesta a Internet (ASM)'));
+  const asmBase = v.asm.dominios > 0
+    ? `El SOC monitorea de forma continua <b>${v.asm.dominios} dominio(s)</b> propio(s) del cliente y ha descubierto <b>${v.asm.activos} activo(s)</b> publicado(s) a Internet (subdominios, servicios y hosts). `
+    : '';
   out.push(p(v.asm.total
-    ? `Se identificaron <b>${v.asm.total} hallazgos</b> de superficie expuesta (${v.asm.criticos} de riesgo alto/crítico): puertos y servicios accesibles, certificados y configuraciones visibles desde Internet. <b>Acción:</b> cerrar/limitar lo que no deba estar público.`
-    : 'La superficie externa no presenta hallazgos abiertos en el periodo.'));
+    ? `${asmBase}Se identificaron <b>${v.asm.total} hallazgos</b> de superficie expuesta (${v.asm.criticos} de riesgo alto/crítico): puertos y servicios accesibles, certificados y configuraciones visibles desde Internet. <b>Acción:</b> cerrar/limitar lo que no deba estar público.`
+    : `${asmBase}${v.asm.dominios > 0 ? 'Sobre esos dominios <b>no se detectaron exposiciones de alto riesgo</b> en el periodo: es el resultado deseado.' : 'La superficie externa no presenta hallazgos abiertos en el periodo.'}`));
   out.push(tabla(['Sev.', 'Objetivo', 'Detalle'],
     top(v.asm.items, 3).map((a) => [chip(a.sev, sevColor(a.sev)), esc(a.objetivo), esc(a.detalle).slice(0, tech ? 90 : 55)]),
     ['12%', '30%', '58%']));
