@@ -60,8 +60,12 @@ export async function sendShiftReport(turno?: Turno): Promise<{ sentTo: string[]
     `Eventos ${data.ventanaLabel}: ${new Intl.NumberFormat('es-CO').format(data.eventos12h)} · Incidentes críticos: ${data.incidentesCriticos}` +
     (internal ? '\n\n_Envío interno de revisión (aún no va al cliente)._' : '');
 
-  await sendTelegramDocument(chats, pdf, filename, caption);
-  logger.info({ turno: data.turno, chats: chats.length, internal }, 'Parte de estado enviado por Telegram');
+  try {
+    await sendTelegramDocument(chats, pdf, filename, caption);
+    logger.info({ turno: data.turno, chats: chats.length, internal }, 'Parte de estado enviado por Telegram');
+  } catch (err) {
+    logger.error({ err: err instanceof Error ? err.message : err, turno: data.turno }, 'Parte de estado: fallo Telegram, continuo con el correo');
+  }
 
   let emailedTo: string[] = [];
   const emails = shiftEmailRecipients();
